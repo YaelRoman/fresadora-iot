@@ -32,14 +32,23 @@ WINK_PERIOD_MS = 2000  # ... once every 2 s
 
 
 class Debouncer:
-    """Debounce an active-low button. update() returns True once per press."""
+    """Debounce an active-low button. update() returns True once per press.
 
-    def __init__(self, ms=30, active=0):
+    A level is accepted only after min_samples consecutive samples of it that
+    also span at least ms. Time alone is not enough: two noisy samples on
+    either side of a loop stall (GC, a slow socket) would look like a held
+    button, and a false press on an armed job starts a cut. Any sample at the
+    other level starts the count again.
+    """
+
+    def __init__(self, ms=45, active=0, min_samples=5):
         self.ms = ms
         self.active = active
+        self.min_samples = min_samples
         self._stable = None   # debounced level; None until the first sample
         self._last = None     # last raw level
-        self._since = 0       # when the raw level last changed
+        self._since = 0       # when the current run of equal samples started
+        self._count = 0       # samples in that run
 
     def update(self, level, now_ms):
         level = 1 if level else 0
@@ -48,12 +57,17 @@ class Debouncer:
             self._stable = level
             self._last = level
             self._since = now_ms
+            self._count = 1
             return False
         if level != self._last:
             self._last = level
             self._since = now_ms
+            self._count = 1
             return False
-        if level != self._stable and now_ms - self._since >= self.ms:
+        if level == self._stable:
+            return False
+        self._count += 1
+        if self._count >= self.min_samples and now_ms - self._since >= self.ms:
             self._stable = level
             return level == self.active
         return False
@@ -107,6 +121,22 @@ class VibrationWindow:
         return out
 
 
+def accel_raw_plausible(raw):
+    """False for 6 accelerometer bytes that are all 0x00 or all 0xFF.
+
+    That is what a sleeping, resetting or half-connected MPU-6050 returns while
+    still answering on the bus; as an acceleration it would read as 1 g of
+    "vibration" (|0| - 1 g). A real sensor always has noise in the low bits.
+    """
+    first = raw[0]
+    if first != 0x00 and first != 0xFF:
+        return True
+    for b in raw:
+        if b != first:
+            return True
+    return False
+
+
 def accel_g(raw, lsb_per_g=4096):
     """Convert 6 raw MPU-6050 bytes (ACCEL_XOUT_H..ACCEL_ZOUT_L) to g."""
     out = []
@@ -135,6 +165,12 @@ class BuzzerPlayer:
 
     def stop(self):
         self._notes = None
+
+    def total_ms(self):
+        """Length of the melody being played (0 if none)."""
+        if self._notes is None:
+            return 0
+        return sum(ms for _hz, ms in self._notes)
 
     def freq(self, now_ms):
         if self._notes is None:
@@ -196,11 +232,12 @@ class RecentIds:
 class ButtonOutbox:
     """Holds one button press until the broker acknowledges it.
 
-    A press is kept across a short broker loss and re-sent with the same id
-    (control drops duplicate ids), but only while the panel's armado_id is
-    still the one the press was made under and the press is younger than
-    max_age_ms. Otherwise it is dropped: a stale press must never start a job.
-    Ids are "b-<nonce>-<seq>"; the nonce is random per boot.
+    The press is re-sent with the same id (control drops duplicate ids) on the
+    connection it was made on, while the panel's armado_id is still the one
+    the press was made under and the press is younger than max_age_ms.
+    It never survives a broker loss: connection_lost() drops it, because its
+    armado_id was learned before the disconnect and a stale press must never
+    start a job. Ids are "b-<nonce>-<seq>"; the nonce is random per boot.
     """
 
     def __init__(self, nonce, retry_ms=1000, max_age_ms=5000):
@@ -246,8 +283,12 @@ class ButtonOutbox:
         self.pending = False
 
     def connection_lost(self):
-        # Whatever was in flight is gone with the socket: send again on reconnect.
+        # The press dies with the connection it was made on.
+        if self.pending:
+            self.pending = False
+            self.dropped += 1
         self._last_sent = None
+        self.retransmit = False
 
 
 class Backoff:

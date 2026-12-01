@@ -73,12 +73,17 @@ class PanelSim:
         with self.lock:
             self.connected = True
             self.luz = None
+            self.armado_id = None   # like main.py: control sends it again
+            self.auto_press_at = None
         self.say("conectado a", self.args.host, "como", self.args.user or "(anonimo)")
 
     def on_disconnect(self, client, userdata, flags, reason_code, properties):
         with self.lock:
             self.connected = False
             self.luz = None
+            self.armado_id = None   # like main.py: never press with a stale arming
+            self.auto_press_at = None
+        self.outbox.connection_lost()
         self.say("desconectado del broker:", reason_code, "- luz: ambar intermitente")
 
     def on_message(self, client, userdata, msg):

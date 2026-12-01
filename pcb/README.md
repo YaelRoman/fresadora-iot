@@ -281,6 +281,13 @@ panel_3_outline.nc            True  min (-0.395, -0.395, -1.8) max (69.295, 55.0
       cobre (pasos 2 a 4) o recortar ese borde.
 - [ ] **Corriente del zumbador:** se alimenta del 3V3 del DevKit, igual que en el
       protoboard; si el ESP32 se reinicia al sonar, revisar el consumo del zumbador.
+- [ ] **Alimentación del zumbador y protecciones (decidir antes de fresar).** En la
+      placa el zumbador se alimenta de `+3V3`. Medir su resistencia: si da menos de
+      ~200 Ω (electromagnético), la placa debería alimentarlo de 5V/VIN (o llevar una
+      resistencia en serie) y D4 (1N4148) deja de ser opcional: hay que montarlo. Además
+      el diseño todavía no tiene la resistencia de GPIO19 a GND (10 kΩ), el pull-up
+      externo del botón (4.7–10 kΩ a 3V3) ni los 100 nF en la entrada del botón; ver
+      `esp32/README.md`, "Cableado". No se cambió el generador de la PCB.
 - [ ] **Material:** que la placa virgen mida al menos 72 × 58 mm y 1.6 mm de grueso
       (el script corta a 1.8 mm).
 - [ ] Nada de esto se ha fresado, armado ni probado con el hardware. La vista previa

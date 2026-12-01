@@ -60,6 +60,57 @@ class DebouncerTest(unittest.TestCase):
             fired = d.update(0, t) or fired
         self.assertTrue(fired)
 
+    def test_two_low_samples_across_a_loop_stall_are_not_a_press(self):
+        # Review finding: a noise spike sampled low, then the loop stalls (GC,
+        # socket) and the next sample happens to be low too. Time alone passed,
+        # but nobody held the button.
+        d = pl.Debouncer(ms=30)
+        got = [d.update(lv, t) for lv, t in [(1, 0), (0, 10), (1, 11), (0, 12), (0, 45)]]
+        self.assertEqual(got, [False] * 5)
+        d = pl.Debouncer(ms=30)
+        got = [d.update(lv, t) for lv, t in [(1, 0), (1, 1), (0, 2), (0, 3002)]]
+        self.assertEqual(got, [False] * 4)
+        # four low samples spread over a long time are still not enough
+        d = pl.Debouncer()
+        got = [d.update(lv, t) for lv, t in [(1, 0), (0, 100), (0, 200), (0, 300), (0, 400)]]
+        self.assertEqual(got, [False] * 5)
+
+    def test_needs_minimum_samples_and_minimum_time(self):
+        d = pl.Debouncer()
+        self.assertGreaterEqual(d.ms, 40)
+        self.assertGreaterEqual(d.min_samples, 5)
+        # plenty of samples but not enough time (fast loop, 1 ms): no press yet
+        d.update(1, 0)
+        fired = [t for t in range(1, d.ms + 1) if d.update(0, t)]
+        self.assertEqual(fired, [])
+        # ... and it fires exactly once, d.ms after the first low sample (t=1)
+        fired = [t for t in range(d.ms + 1, 400) if d.update(0, t)]
+        self.assertEqual(fired, [d.ms + 1])
+
+    def test_any_change_restarts_the_count(self):
+        d = pl.Debouncer(ms=30)
+        d.update(1, 0)
+        fired = False
+        t = 1
+        for _ in range(20):                 # 4 low samples, one high, again and again
+            for lv in (0, 0, 0, 0, 1):
+                fired = d.update(lv, t) or fired
+                t += 10
+        self.assertFalse(fired)
+
+    def test_held_button_is_one_press_even_with_stalls(self):
+        d = pl.Debouncer()
+        d.update(1, 0)
+        count = 0
+        for t in list(range(10, 300, 2)) + [3300, 3302, 9000] + list(range(9002, 9300, 2)):
+            count += 1 if d.update(0, t) else 0
+        self.assertEqual(count, 1)
+
+    def test_plan_signature_still_works(self):
+        d = pl.Debouncer(ms=30)
+        out = [d.update(lv, t) for t, lv in [(0, 1)] + [(t, 0) for t in range(100, 200, 5)]]
+        self.assertEqual(out.count(True), 1)
+
 
 class LightTest(unittest.TestCase):
     def test_blink_patterns(self):
@@ -229,22 +280,24 @@ class OutboxTest(unittest.TestCase):
         self.assertIsNone(o.due("a1", 3000))
         self.assertFalse(o.pending)
 
-    def test_press_survives_short_reconnect_with_same_armado(self):
-        o = pl.ButtonOutbox("n", retry_ms=1000, max_age_ms=5000)
-        o.press("a1", 0)            # broker is down: nothing was sent
-        o.connection_lost()
-        p = o.due("a1", 2500)       # reconnected 2.5 s later, still a1
-        self.assertEqual(p["armado_id"], "a1")
-        self.assertEqual(p["id"], "b-n-1")
-
-    def test_press_sent_but_unacked_is_resent_after_reconnect(self):
+    def test_connection_lost_drops_the_pending_press(self):
+        # A press must never go out on a later connection: the armado_id it
+        # carries was learned before the disconnect.
         o = pl.ButtonOutbox("n", retry_ms=1000, max_age_ms=5000)
         o.press("a1", 0)
         o.due("a1", 0)
         o.sent(0)
         o.connection_lost()
-        p = o.due("a1", 200)        # no need to wait for the retry timer
-        self.assertEqual(p["id"], "b-n-1")
+        self.assertFalse(o.pending)
+        self.assertEqual(o.dropped, 1)
+        self.assertIsNone(o.due("a1", 200))
+        self.assertIsNone(o.due("a1", 2500))
+        o.connection_lost()                 # nothing pending: nothing to count
+        self.assertEqual(o.dropped, 1)
+        o.press("a1", 3000)                 # the next press starts clean
+        p = o.due("a1", 3000)
+        self.assertEqual(p["id"], "b-n-2")
+        self.assertFalse(o.retransmit)
 
     def test_press_dropped_when_armado_changed(self):
         o = pl.ButtonOutbox("n")
@@ -298,6 +351,21 @@ class PayloadTest(unittest.TestCase):
         # +-8 g range: 4096 LSB/g, big-endian signed
         raw = bytes([0x10, 0x00, 0xF0, 0x00, 0x00, 0x00])
         self.assertEqual(pl.accel_g(raw), (1.0, -1.0, 0.0))
+
+    def test_all_zero_or_all_ff_raw_sample_is_not_plausible(self):
+        self.assertFalse(pl.accel_raw_plausible(bytes(6)))
+        self.assertFalse(pl.accel_raw_plausible(bytearray(b"\xff" * 6)))
+        self.assertTrue(pl.accel_raw_plausible(bytes([0, 0, 0, 0, 0x10, 0])))
+        self.assertTrue(pl.accel_raw_plausible(bytes([0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF])))
+        self.assertTrue(pl.accel_raw_plausible(bytes([0, 0, 0, 0, 0, 0xFF])))
+
+    def test_buzzer_total_length(self):
+        b = pl.BuzzerPlayer()
+        self.assertEqual(b.total_ms(), 0)
+        b.start("fin", 0)
+        self.assertEqual(b.total_ms(), 300)
+        b.stop()
+        self.assertEqual(b.total_ms(), 0)
 
 
 if __name__ == "__main__":

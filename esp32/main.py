@@ -28,27 +28,39 @@ except ImportError:
     secrets = None
 
 # Pins (none of the strapping pins 0, 2, 5, 12, 15)
-PIN_BUTTON = 26   # to GND, internal pull-up
+PIN_BUTTON = 26   # to GND; pull-up (internal + external 4.7-10 k), 100 nF to GND
 PIN_GREEN = 16    # 330 ohm to LED
 PIN_AMBER = 17
 PIN_RED = 18
-PIN_BUZZER = 19   # PWM -> 1 k -> NPN base
+PIN_BUZZER = 19   # PWM -> 1 k -> NPN base (10 k from the pin to GND)
 PIN_SDA = 21
 PIN_SCL = 22
 MPU_ADDR = 0x68
+MPU_PWR = 0x01           # PWR_MGMT_1: awake, PLL clock. Reset value is 0x40 (asleep)
+I2C_HZ = 100000          # jumper wires next to motors: slow and robust
 
 SAMPLE_MS = 5            # ~200 Hz accelerometer sampling
 REPORT_MS = 1000         # latido and vibracion period
 MPU_RETRY_MS = 5000      # look for the sensor again this often
+MPU_SETTLE_MS = 100      # no samples for this long after configuring the sensor
+MPU_CHECK_MS = 1000      # read PWR_MGMT_1 back this often (sensor reset = asleep)
+MPU_BAD_MAX = 20         # this many all-0x00/all-0xFF samples in a row = sensor fault
 KEEPALIVE_S = 10         # broker publishes the LWT ~1.5 x this after a hard stop
 PING_MS = 4000
 RX_TIMEOUT_MS = 12000    # nothing from the broker for this long = connection lost
 IO_TIMEOUT_S = 3         # socket timeout for connect / read / write
+SUBACK_TIMEOUT_MS = 3000  # no SUBACK this long after connecting = connection failed
 WIFI_RETRY_MS = 15000    # restart the Wi-Fi association if it has not come up
-STALE_ARMADO_MS = 5000   # offline longer than this: forget the armado_id
 OFFLINE_RESET_MS = 600000  # 10 min without broker: reboot as a last resort
 WDT_MS = 20000
 WDT_DEV_MS = 300000      # after Ctrl-C: time to work on the REPL before the reboot
+BUZZ_DUTY = 16384        # 25 %: plenty for a buzzer, half the average current of 50 %
+BUZZ_MARGIN_MS = 50      # a tone is cut by a timer this long after its programmed end
+BUZZ_TIMER_ID = 1
+
+# Errors that mean "this broker connection is broken" (AssertionError: umqtt
+# asserts on a malformed CONNACK). Anything else is a bug and resets the board.
+NET_ERRORS = (OSError, MQTTException, IndexError, TypeError, AssertionError)
 
 
 def log(*args):
@@ -208,13 +220,19 @@ class Panel:
         self.led_r = Pin(PIN_RED, Pin.OUT, value=0)
         self._leds = None
         self.pwm = PWM(Pin(PIN_BUZZER), freq=2000, duty_u16=0)
+        self.pwm.duty_u16(0)
         self._buzz_hz = 0
+        self._buzz_timer = None
+        try:
+            self._buzz_timer = machine.Timer(BUZZ_TIMER_ID)
+        except Exception as e:
+            log("sin temporizador para el zumbador:", repr(e))
         self.button = Pin(PIN_BUTTON, Pin.IN, Pin.PULL_UP)
 
         self._ticks = time.ticks_ms()
         self.now = 0  # uptime in ms; does not wrap like ticks_ms()
 
-        self.debouncer = pl.Debouncer(ms=30)
+        self.debouncer = pl.Debouncer()
         self.buzz = pl.BuzzerPlayer()
         self.vib = pl.VibrationWindow()
         self.recent = pl.RecentIds()
@@ -234,8 +252,11 @@ class Panel:
         self._buf6 = bytearray(6)
         self._t_sample = 0
         self._t_mpu_probe = -MPU_RETRY_MS
+        self._t_mpu_ready = 0
+        self._t_mpu_check = 0
+        self._mpu_bad = 0
         try:
-            self.i2c = I2C(0, scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=400000)
+            self.i2c = I2C(0, scl=Pin(PIN_SCL), sda=Pin(PIN_SDA), freq=I2C_HZ)
         except Exception as e:
             log("i2c no disponible:", repr(e))
 
@@ -248,6 +269,7 @@ class Panel:
         self.backoff = pl.Backoff(first_ms=1000, max_ms=15000)
         self._t_next_mqtt = 0
         self._t_lost = 0
+        self._t_connected = 0
         self._t_rx = 0
         self._t_ping = 0
         self.c = None
@@ -293,7 +315,11 @@ class Panel:
 
     # ---- button ----------------------------------------------------------
     def _pressed(self, now):
-        self._btn_pid = self.c.next_pid() if self.c else 0
+        if not self.mqtt_up:
+            # Never queued: it would go out later, on another connection.
+            log("boton: sin broker, pulsacion descartada")
+            return
+        self._btn_pid = self.c.next_pid()
         bid = self.outbox.press(self.armado_id, now)
         log("boton", bid, "armado_id", self.armado_id)
 
@@ -302,38 +328,66 @@ class Panel:
         self._pressed(self._clock())
 
     # ---- vibration sensor --------------------------------------------------
-    def _mpu_detect(self):
+    def _mpu_detect(self, now):
         if self.i2c is None:
             return
         try:
             who = self.i2c.readfrom_mem(MPU_ADDR, 0x75, 1)[0]
-            self.i2c.writeto_mem(MPU_ADDR, 0x6B, b"\x01")  # wake up, PLL clock
+            self.i2c.writeto_mem(MPU_ADDR, 0x6B, bytes([MPU_PWR]))  # wake up, PLL clock
             self.i2c.writeto_mem(MPU_ADDR, 0x19, b"\x04")  # 1 kHz / 5 = 200 Hz
             self.i2c.writeto_mem(MPU_ADDR, 0x1A, b"\x02")  # low-pass ~94 Hz
             self.i2c.writeto_mem(MPU_ADDR, 0x1C, b"\x10")  # +-8 g, 4096 LSB/g
+            pwr = self.i2c.readfrom_mem(MPU_ADDR, 0x6B, 1)[0]
         except Exception:
+            return
+        if pwr != MPU_PWR:
+            log("mpu-6050 no despierta: PWR_MGMT_1 =", hex(pwr))
             return
         self.vib.result()
         self.mpu_ok = True
+        self._mpu_bad = 0
+        self._t_mpu_ready = now + MPU_SETTLE_MS  # first samples after wake-up are junk
+        self._t_mpu_check = now
         log("mpu-6050 detectado, who_am_i", hex(who))
 
+    def _mpu_fault(self, now, why):
+        """Sensor not usable: report mpu false, throw the window away, probe again."""
+        self.mpu_ok = False
+        self._t_mpu_probe = now
+        self.vib.result()
+        log("mpu-6050 perdido:", why)
+
     def _sample(self, now):
-        if self.mpu_ok:
-            if now - self._t_sample >= SAMPLE_MS:
-                self._t_sample = now
-                try:
-                    self.i2c.readfrom_mem_into(MPU_ADDR, 0x3B, self._buf6)
-                except Exception as e:
-                    self.mpu_ok = False
-                    self._t_mpu_probe = now
-                    self.vib.result()
-                    log("mpu-6050 perdido:", repr(e))
+        if not self.mpu_ok:
+            if now - self._t_mpu_probe >= MPU_RETRY_MS:
+                self._t_mpu_probe = now
+                self._mpu_detect(now)
+            return
+        if now < self._t_mpu_ready or now - self._t_sample < SAMPLE_MS:
+            return
+        self._t_sample = now
+        try:
+            if now - self._t_mpu_check >= MPU_CHECK_MS:
+                # A sensor that browned out is asleep again with its default
+                # range, and still answers on the bus.
+                self._t_mpu_check = now
+                pwr = self.i2c.readfrom_mem(MPU_ADDR, 0x6B, 1)[0]
+                if pwr != MPU_PWR:
+                    self._mpu_fault(now, "se reinicio (PWR_MGMT_1 = %s)" % hex(pwr))
                     return
-                ax, ay, az = pl.accel_g(self._buf6)
-                self.vib.add(ax, ay, az)
-        elif now - self._t_mpu_probe >= MPU_RETRY_MS:
-            self._t_mpu_probe = now
-            self._mpu_detect()
+            self.i2c.readfrom_mem_into(MPU_ADDR, 0x3B, self._buf6)
+        except Exception as e:
+            self._mpu_fault(now, repr(e))
+            return
+        if not pl.accel_raw_plausible(self._buf6):
+            # Garbage is skipped, never averaged in as vibration.
+            self._mpu_bad += 1
+            if self._mpu_bad >= MPU_BAD_MAX:
+                self._mpu_fault(now, "lecturas todas 0x00 / 0xFF")
+            return
+        self._mpu_bad = 0
+        ax, ay, az = pl.accel_g(self._buf6)
+        self.vib.add(ax, ay, az)
 
     # ---- network -------------------------------------------------------------
     def _network(self, now):
@@ -342,7 +396,7 @@ class Panel:
         if self.mqtt_up:
             try:
                 self._service(now)
-            except (OSError, MQTTException, IndexError, TypeError) as e:
+            except NET_ERRORS as e:
                 self._lost(now, e)
             return
         if now - self._t_lost > OFFLINE_RESET_MS:
@@ -375,12 +429,13 @@ class Panel:
         if now < self._t_next_mqtt:
             return
         self._write_leds((0, 1, 0))  # the connect below can take a few seconds
+        self._silence()
         try:
             self.c.open()
             self.c.send_publish(pl.T_ESTADO, pl.EN_LINEA, qos=1, retain=True,
                                 pid=self.c.next_pid())
             self.c.send_subscribe(pl.T_CMD, 1)
-        except (OSError, MQTTException, IndexError, TypeError) as e:
+        except NET_ERRORS as e:
             self.c.close()
             wait = self.backoff.next()
             now = self._clock()
@@ -388,12 +443,13 @@ class Panel:
             log("mqtt: fallo al conectar:", repr(e), "- reintento en", wait, "ms")
             return
         now = self._clock()
-        if now - self._t_lost > STALE_ARMADO_MS:
-            self.armado_id = None
-        self.luz = None  # wait for control to say what the light must show
+        # New connection, clean slate: control sends the light and the current
+        # armado_id again when it sees en_linea.
+        self.armado_id = None
+        self.luz = None
         self.mqtt_up = True
-        self.subscribed = False
-        self.backoff.reset()
+        self.subscribed = False  # the backoff is reset once SUBACK arrives
+        self._t_connected = now
         self._t_rx = now
         self._t_ping = now
         self._t_report = now - REPORT_MS
@@ -405,9 +461,15 @@ class Panel:
         self.mqtt_up = False
         self.subscribed = False
         self.luz = None  # never show a stale colour
+        self.armado_id = None  # ... nor press with a stale arming
         self._t_lost = now
+        if self.outbox.pending:
+            log("boton: pulsacion sin confirmar descartada")
         self.outbox.connection_lost()
-        self._t_next_mqtt = now + self.backoff.next()
+        self._silence()
+        wait = self.backoff.next()
+        self._t_next_mqtt = now + wait
+        log("mqtt: reintento en", wait, "ms")
 
     def _service(self, now):
         c = self.c
@@ -424,9 +486,18 @@ class Panel:
                     self.outbox.acked()
                     log("boton confirmado por el broker")
             elif kind == "suback":
-                self.subscribed = ev[1] != 0x80
-                log("suscrito a panel/cmd" if self.subscribed
-                    else "suscripcion a panel/cmd RECHAZADA")
+                if ev[1] == 0x80:
+                    raise OSError("mqtt: el broker RECHAZO la suscripcion a panel/cmd "
+                                  "(SUBACK 0x80; revisar ACL del usuario)")
+                self.subscribed = True
+                self.backoff.reset()
+                log("suscrito a panel/cmd")
+        if not self.subscribed:
+            # Without the subscription the panel cannot receive commands: it
+            # must not look alive. Fail the connection and try again.
+            if now - self._t_connected > SUBACK_TIMEOUT_MS:
+                raise OSError("mqtt: sin SUBACK de panel/cmd en %d ms" % SUBACK_TIMEOUT_MS)
+            return
         if now - self._t_rx > RX_TIMEOUT_MS:
             raise OSError("mqtt: broker en silencio")
         if now - self._t_ping >= PING_MS:
@@ -452,8 +523,7 @@ class Panel:
                 self.seq_vib += 1
                 c.send_publish(pl.T_VIBRACION, json.dumps(
                     pl.vibracion_payload(self.seq_vib, rms, peak)))
-            if self.seq_latido % 30 == 0:
-                gc.collect()
+            gc.collect()  # every report: short and regular, never a long pause
 
     def _on_message(self, topic, msg, now):
         if topic != pl.T_CMD.encode():
@@ -467,8 +537,8 @@ class Panel:
         if cmd["luz"] is not None:
             self.luz = cmd["luz"]
         self.armado_id = cmd["armado_id"]
-        if cmd["buzzer"] is not None:
-            self.buzz.start(cmd["buzzer"], now)
+        if cmd["buzzer"] is not None and self.buzz.start(cmd["buzzer"], now):
+            self._buzz_guard()
         log("cmd", cmd["id"], "luz", cmd["luz"], "buzzer", cmd["buzzer"],
             "armado_id", cmd["armado_id"])
 
@@ -487,19 +557,47 @@ class Panel:
             self._buzz_hz = hz
             if hz:
                 self.pwm.freq(hz)
-                self.pwm.duty_u16(32768)
+                self.pwm.duty_u16(BUZZ_DUTY)
             else:
                 self.pwm.duty_u16(0)
 
+    def _buzz_guard(self):
+        """Arm the one-shot timer that cuts the tone even if the loop is stuck."""
+        if self._buzz_timer is None:
+            return
+        try:
+            self._buzz_timer.init(mode=machine.Timer.ONE_SHOT,
+                                  period=self.buzz.total_ms() + BUZZ_MARGIN_MS,
+                                  callback=self._buzz_cap)
+        except Exception as e:
+            log("zumbador: temporizador:", repr(e))
+
+    def _buzz_cap(self, _timer):
+        self.pwm.duty_u16(0)
+        self.buzz.stop()
+        self._buzz_hz = 0
+
+    def _silence(self):
+        """Buzzer off now, whatever was playing."""
+        self.buzz.stop()
+        self._buzz_hz = 0
+        self.pwm.duty_u16(0)
+
     def stop(self, wdt_ms=None):
         """Outputs off, socket closed without DISCONNECT (broker sends the LWT)."""
+        try:
+            self.pwm.duty_u16(0)  # first, and on its own: nothing may skip it
+        except Exception:
+            pass
         if wdt_ms:
             try:
                 machine.WDT(timeout=wdt_ms).feed()
             except Exception:
                 pass
         try:
-            self.pwm.duty_u16(0)
+            self._silence()
+            if self._buzz_timer is not None:
+                self._buzz_timer.deinit()
             self._write_leds((0, 0, 0))
         except Exception:
             pass
@@ -520,8 +618,9 @@ def run():
         panel.stop(WDT_DEV_MS)
         print("panel detenido; reinicio automatico en", WDT_DEV_MS // 1000, "s")
     except Exception as e:
-        sys.print_exception(e)
+        # Any other way out of the loop: outputs off (buzzer first), then reset.
         panel.stop()
+        sys.print_exception(e)
         time.sleep_ms(500)
         machine.reset()
 
