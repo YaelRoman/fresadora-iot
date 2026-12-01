@@ -1,0 +1,22 @@
+# Propuesta: copiar a .github/workflows/tests.yml (el token usado por Claude no tiene el permiso "workflow").
+name: tests
+on:
+  push:
+  pull_request:
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pyusb "paho-mqtt>=2.0" matplotlib
+      - name: control (library, simulator, state machine, service)
+        working-directory: control
+        run: python -m unittest discover -p 'test_*.py'
+      - name: esp32 (panel logic, host run of main.py)
+        run: python -m unittest esp32/test_panel_logic.py esp32/test_main_host.py
