@@ -28,7 +28,7 @@ Dashboard: `http://192.168.100.113:1880/dashboard/fresadora-trabajo`; user and p
 `DASHBOARD_USER` / `DASHBOARD_PASS` in `/etc/fresadora/credenciales.env` on the Pi
 (`sudo cat /etc/fresadora/credenciales.env`).
 
-## State (updated 05:45)
+## State (updated 06:00)
 
 Work stopped from about 02:33 to 05:40: the account's usage limit was reached.
 
@@ -40,10 +40,10 @@ Work stopped from about 02:33 to 05:40: the account's usage limit was reached.
 | Task 4 simulator | done | |
 | Task 5 gcode + states | done | G-code is rebuilt in canonical form; strict about ambiguous text |
 | Task 6 contract + journal | done | job ids never reused |
-| Task 7 service | done | 168 tests; `control/tools/e2e_check.py` passes on the Pi against `--sim` (last run 02:26) |
+| Task 7 service | done | 168 tests; `control/tools/e2e_check.py` passes on the Pi against `--sim` (last run 05:50, including the panel-loss check: job paused 3.0 s after heartbeats stopped) |
 | Task 8 broker/DB/service | done on the Pi | service runs with `FRESADORA_ARGS=--sim` |
 | Task 9 ESP32 | done + reviewed + fixed | 69 host tests; board online; nothing wired, so LEDs/buzzer/MPU/button untested on hardware |
-| Task 10 Node-RED | deployed (first pass committed); second UI pass in progress | 39/39 checks in `node-red/tools/prueba_tablero.mjs` on the first pass |
+| Task 10 Node-RED | done, two UI passes, deployed | `node-red/tools/prueba_tablero.mjs`: 39/39 in Chrome and Firefox, 53/53 second-pass checks; not tried on a real phone |
 | Task 11 checklist | `docs/demo-checklist.md` written | rehearsal is the user's |
 | Task 12 probe | code + tests + `sondear` command | bench steps are the user's |
 | Task 13 PCB | draft done | assumptions in `pcb/README.md` |
@@ -56,6 +56,18 @@ pause/cancel verified against the mill's status with retries, CI workflow propos
 covers the Dashboard 2.0 socket.
 
 Local extra venv made by the PCB agent: `~/fresadora-pcb-venv` (pcbnew + shapely).
+
+Checks added on the Pi: `sudo python3 /opt/fresadora/tools/doctor.py` (read-only health check
+before the demo). pyusb has a working libusb backend on the Pi as user `fresadora` and reports
+"no SRM-20 found" cleanly with no mill.
+
+Test data cleaned at 05:52 and 06:00: `fr_trabajo`, `fr_evento`, `fr_lectura` emptied; the test
+journal moved to `/var/lib/fresadora/diario-pruebas-20261201/` (delete it when convenient). The
+library keeps 5 files (two air tests, three panel PCB jobs). The next job id is 35 or later:
+ids are never reused.
+
+Not done: running the service in real-mill mode with no mill attached (the permission system
+declined switching `FRESADORA_ARGS` away from `--sim`; that path is covered by unit tests only).
 
 ## Changes made on the Pi (to review / undo)
 
