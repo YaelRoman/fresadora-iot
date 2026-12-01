@@ -558,6 +558,28 @@ class ControlService:
         self.machine.view()
         self._refresh()
 
+    def _cmd_maquina_override(self, payload: dict, now: float) -> None:
+        """Feed / spindle override while a job is on the mill (reset to 100 % before the next)."""
+        if not self.job.active or self.machine is None:
+            raise Rejected("los ajustes de avance y husillo sólo se cambian durante un trabajo")
+        values = {}
+        for name, (low, high) in (("avance", srm20.FEED_OVERRIDE_RANGE),
+                                  ("husillo", srm20.SPINDLE_OVERRIDE_RANGE)):
+            value = payload.get(name)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise Rejected(f"{name} debe ser un entero de {low} a {high} %")
+            values[name] = value
+        if not values:
+            raise Rejected("override necesita avance o husillo")
+        if "avance" in values:
+            self.machine.command(srm20.CMD_FEED_OVERRIDE, bytes((values["avance"],)))
+        if "husillo" in values:
+            self.machine.command(srm20.CMD_SPINDLE_OVERRIDE, bytes((values["husillo"],)))
+        self._refresh()
+        self._event("override", "info", values, self.job.job_id)
+
     def _cmd_maquina_sondear(self, payload: dict, now: float) -> None:
         self._require_free_machine()
         if self.probe is None:

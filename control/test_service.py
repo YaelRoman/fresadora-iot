@@ -486,6 +486,47 @@ class MachineCommandTests(ServiceCase):
         self.assertIn("sonda", self.bus.events("rechazado")[0]["detalle"]["motivo"])
 
 
+class OverrideTests(ServiceCase):
+    def test_override_during_a_job(self):
+        self.start_job(BIG)
+        self.cmd("maquina", "override", avance=50, husillo=60)
+        self.run_steps(2)
+        self.assertEqual((self.sim.feed_override, self.sim.override), (50, 60))
+        machine = self.bus.last("maquina/estado")
+        self.assertEqual((machine["override_avance"], machine["override_husillo"]), (50, 60))
+        self.assertEqual(self.state, "CORTANDO")
+        self.assertEqual(self.bus.events("override")[0]["detalle"], {"avance": 50, "husillo": 60})
+
+    def test_override_only_feed(self):
+        self.start_job(BIG)
+        self.cmd("maquina", "override", avance=150)
+        self.run_steps(2)
+        self.assertEqual((self.sim.feed_override, self.sim.override), (150, 100))
+
+    def test_override_out_of_range_or_without_job_is_refused(self):
+        self.run_steps(3)
+        self.cmd("maquina", "override", avance=50)                # no job
+        self.run_steps(2)
+        self.assertEqual(self.sim.feed_override, 100)
+        self.start_job(BIG)
+        for fields in (dict(avance=5), dict(avance=250), dict(husillo=10), dict(husillo=120),
+                       dict(avance="50"), dict(avance=True), dict()):
+            self.cmd("maquina", "override", **fields)
+        self.run_steps(2)
+        self.assertEqual((self.sim.feed_override, self.sim.override), (100, 100))
+        self.assertEqual(len(self.bus.events("rechazado")), 8)
+
+    def test_next_job_starts_at_100_again(self):
+        self.start_job()
+        self.cmd("maquina", "override", avance=200)
+        self.run_steps(100, until=lambda: self.state == "LISTO")
+        self.assertEqual(self.sim.feed_override, 200)             # persists on the mill
+        self.cmd("trabajo", "armar", archivo_sha256=self.service.file["sha256"])
+        self.run_steps(2)
+        self.assertEqual(self.state, "ARMADO")
+        self.assertEqual(self.sim.feed_override, 100)
+
+
 class LibraryTests(ServiceCase):
     def test_invalid_file_is_rejected_with_reason(self):
         self.run_steps(1)
