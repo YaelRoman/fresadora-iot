@@ -28,7 +28,7 @@ Dashboard: `http://192.168.100.113:1880/dashboard/fresadora-trabajo`; user and p
 `DASHBOARD_USER` / `DASHBOARD_PASS` in `/etc/fresadora/credenciales.env` on the Pi
 (`sudo cat /etc/fresadora/credenciales.env`).
 
-## State (updated 06:00)
+## State (updated 06:15)
 
 Work stopped from about 02:33 to 05:40: the account's usage limit was reached.
 
@@ -68,6 +68,16 @@ ids are never reused.
 
 Not done: running the service in real-mill mode with no mill attached (the permission system
 declined switching `FRESADORA_ARGS` away from `--sim`; that path is covered by unit tests only).
+
+`docs/ARQUITECTURA.md` is now version 0.3, rewritten from the code (contract, states, data,
+safety, deployment, validation, risks); its 7 Mermaid diagrams render.
+
+Known gap to decide: the course MQTT user from the earlier practices keeps access to every
+topic (`#`), so a client logged in as that user could publish `panel/boton`. The ACL keeps it
+that way on purpose so Práctica 3 keeps working. Restricting it to its own topics closes the
+gap but needs the list of topics that practice uses.
+
+In progress at 06:15: third dashboard pass (grouping the steps of a PCB in Biblioteca).
 
 ## Changes made on the Pi (to review / undo)
 
