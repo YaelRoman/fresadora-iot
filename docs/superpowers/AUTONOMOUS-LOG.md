@@ -28,7 +28,7 @@ Dashboard: `http://192.168.100.113:1880/dashboard/fresadora-trabajo`; user and p
 `DASHBOARD_USER` / `DASHBOARD_PASS` in `/etc/fresadora/credenciales.env` on the Pi
 (`sudo cat /etc/fresadora/credenciales.env`).
 
-## State (updated 06:15)
+## State (final, 06:30)
 
 Work stopped from about 02:33 to 05:40: the account's usage limit was reached.
 
@@ -77,7 +77,11 @@ topic (`#`), so a client logged in as that user could publish `panel/boton`. The
 that way on purpose so Práctica 3 keeps working. Restricting it to its own topics closes the
 gap but needs the list of topics that practice uses.
 
-In progress at 06:15: third dashboard pass (grouping the steps of a PCB in Biblioteca).
+Third dashboard pass done (06:25): Biblioteca groups the steps of a PCB (`<placa>_<n>_<qué>.nc`) in milling order with done marks, a "Siguiente" highlight and tool-change reminders; 26/26 checks plus the main scenario 39/39.
+
+Final check at 06:30: 168 control tests and 69 esp32 tests pass; `doctor.py` reports everything ready with two expected warnings (simulator mode, no MPU-6050 wired). History tables are empty and the library holds 5 files.
+
+Ideas not started (for later): open a PR from `demo-impl` to `main`; restrict the old course MQTT user; try the dashboard on a real phone; slides for the demo.
 
 ## Changes made on the Pi (to review / undo)
 
