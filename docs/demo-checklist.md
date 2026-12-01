@@ -12,6 +12,7 @@ La red no es un paro de emergencia: la tapa y los controles de la fresadora son 
 | 0.1 | Fresadora encendida, conectada por USB a la Pi, cama vacía, tapa cerrada | Termina su inicio (~8 s) | | |
 | 0.2 | `/etc/fresadora/control.env` con `FRESADORA_ARGS=` vacío; `sudo systemctl restart fresadora-control` | `journalctl -u fresadora-control` muestra `mill opened` y `mill ready` | | |
 | 0.3 | Panel ESP32 encendido | LED verde; en el tablero "Panel en línea" | | |
+| 0.35 | En la Pi: `sudo python3 /opt/fresadora/tools/doctor.py` | "Todo listo"; sin la línea de modo SIMULADOR | | |
 | 0.4 | Teléfono en la red `IoT-08`, abrir `http://192.168.100.113:1880/dashboard` e iniciar sesión | Página Trabajo en LISTO; Máquina sin la marca SIMULADOR | | |
 
 ## Guion

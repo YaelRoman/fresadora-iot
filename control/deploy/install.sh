@@ -16,7 +16,7 @@ install -d -m 755 /opt/fresadora /opt/fresadora/fresadora /opt/fresadora/tools
 
 install -m 644 "$here"/srm20.py "$here"/sim.py "$here"/usb_linux.py /opt/fresadora/
 install -m 644 "$here"/fresadora/*.py /opt/fresadora/fresadora/
-install -m 644 "$here"/tools/pi_spike.py "$here"/tools/e2e_check.py /opt/fresadora/tools/
+install -m 644 "$here"/tools/pi_spike.py "$here"/tools/e2e_check.py "$here"/tools/doctor.py /opt/fresadora/tools/
 install -m 644 "$here"/deploy/99-srm20.rules /etc/udev/rules.d/99-srm20.rules
 udevadm control --reload && udevadm trigger --subsystem-match=usb || true
 
