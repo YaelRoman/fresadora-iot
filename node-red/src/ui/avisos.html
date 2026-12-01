@@ -1,0 +1,20 @@
+        <div v-if="!s.socket" class="fr-banda fr-banda-error" role="alert">
+            <v-icon icon="mdi-lan-disconnect"></v-icon>
+            <div><b>Sin conexión con el servidor.</b> Reintentando… Lo que ves puede estar desactualizado y no se pueden enviar comandos.</div>
+        </div>
+        <div v-else-if="!s.cargado" class="fr-banda fr-banda-info">
+            <v-progress-circular indeterminate size="18" width="2"></v-progress-circular>
+            <div>{{ s.errorCarga ? 'No se pudo leer el estado (' + s.errorCarga + '). Reintentando…' : 'Cargando el estado de la fresadora…' }}</div>
+        </div>
+        <div v-else-if="!s.mqtt" class="fr-banda fr-banda-error" role="alert">
+            <v-icon icon="mdi-lan-disconnect"></v-icon>
+            <div><b>Node-RED perdió la conexión con el broker MQTT.</b> Los datos mostrados son los últimos recibidos y pueden no estar al día.</div>
+        </div>
+        <div v-else-if="s.servicio !== 'en_linea'" class="fr-banda fr-banda-error" role="alert">
+            <v-icon icon="mdi-power-plug-off-outline"></v-icon>
+            <div><b>El servicio de control está desconectado.</b> Los datos mostrados son los últimos que publicó y pueden no estar al día; no se pueden enviar comandos hasta que vuelva.</div>
+        </div>
+        <div v-else-if="s.ahora - s.ultimoTic > 9000" class="fr-banda fr-banda-aviso" role="alert">
+            <v-icon icon="mdi-timer-sand"></v-icon>
+            <div><b>No llegan datos nuevos del servidor.</b> Lo que ves puede estar desactualizado.</div>
+        </div>

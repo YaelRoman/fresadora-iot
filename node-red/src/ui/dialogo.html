@@ -1,0 +1,23 @@
+        <v-dialog v-model="dlg.abierto" max-width="440">
+            <v-card class="fr-dialogo">
+                <div class="fr-dialogo-titulo">
+                    <v-icon :icon="dlg.icono || 'mdi-help-circle-outline'" :color="dlg.color || 'primary'"></v-icon>
+                    <span>{{ dlg.titulo }}</span>
+                </div>
+                <div class="fr-dialogo-cuerpo">
+                    <p v-for="(linea, i) in dlg.lineas" :key="i">{{ linea }}</p>
+                    <div v-if="dlg.alerta" class="fr-banda fr-banda-aviso">
+                        <v-icon icon="mdi-alert"></v-icon>
+                        <div>{{ dlg.alerta }}</div>
+                    </div>
+                    <div v-if="dlg.bloqueo" class="fr-banda fr-banda-error">
+                        <v-icon icon="mdi-cancel"></v-icon>
+                        <div>{{ dlg.bloqueo }}</div>
+                    </div>
+                </div>
+                <div class="fr-dialogo-botones">
+                    <v-btn variant="text" size="large" @click="dlg.abierto = false">{{ dlg.cancelar || 'No, volver' }}</v-btn>
+                    <v-btn variant="flat" size="large" :color="dlg.color || 'primary'" :disabled="!!dlg.bloqueo" class="fr-dialogo-si" @click="aceptar()">{{ dlg.boton }}</v-btn>
+                </div>
+            </v-card>
+        </v-dialog>
