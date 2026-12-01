@@ -59,6 +59,8 @@ export default {
             if (!app.conectado()) { return { texto: 'SIN CONEXIÓN', icono: 'mdi-lan-disconnect', clase: 'fr-e-falla' }; }
             if (this.s.trabajo && this.s.trabajo.cancelando) { return { texto: 'CANCELANDO', icono: 'mdi-timer-sand', clase: 'fr-e-pausado' }; }
             var e = app.ESTADOS[app.estado()];
+            // LISTO pero todavía no se puede armar: neutro, igual que el banner de Trabajo
+            if (app.estado() === 'LISTO' && !app.puedeArmar()) { return { texto: 'SIN TRABAJO', icono: 'mdi-alert-circle-outline', clase: 'fr-e-nada' }; }
             if (!e) { return { texto: 'SIN DATOS', icono: 'mdi-help', clase: 'fr-e-nada' }; }
             return { texto: e.titulo, icono: e.icono, clase: e.clase };
         },

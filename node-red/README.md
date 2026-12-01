@@ -83,6 +83,15 @@ ellas hay una barra de navegación fija abajo y el estado del trabajo (y la etiq
 
 - **Biblioteca:** subir `.nc`, lista con vista previa, tiempo estimado, medidas y fecha; «Armar» (muestra el
   origen actual y lleva a Trabajo) y borrar con confirmación.
+  Los archivos llamados `<placa>_<n>[letra]_<qué>.nc` (como los de `jobs/panel/`) se juntan en una tarjeta
+  «Placa <placa>» con sus pasos en orden (1, 1b, 1c, 2, 3), etiqueta (`traces` Aislar pistas, `clear` Limpiar
+  cobre, `rest` Repasar, `holes` Barrenos, `outline` Contorno), herramienta cuando el nombre o `pcb/README.md` la
+  dicen (`vbit` fresa en V, `endmill` plana 1/64 in; limpieza, barrenos y contorno plana 1/32 in), tiempo total,
+  aviso de cambio de herramienta y origen Z cuando la herramienta cambia respecto al paso anterior, «Hecho» con
+  la hora del último trabajo `terminado` de ese archivo y «Siguiente» en el primer paso sin hacer. Armar un paso
+  que no es el siguiente avisa pero se permite. Es solo presentación (`app.agrupar` en `src/ui/comun.js`): no
+  cambia el contrato ni la base. «Hecho» no se reinicia al fresar otra placa igual; para empezar de cero, borra y
+  vuelve a subir los archivos.
 - **Máquina:** estado, posición de trabajo y de máquina, origen, porcentajes; movimiento manual con paso de
   0.1/1/10 mm; fijar origen XY/Z, ir a origen XY/Z, vista y, si `maquina/estado.sonda` es verdadero, sondear Z0.
   **Todo movimiento pide confirmación** con eje, distancia y dirección; todo lo que baja Z (Z−, ir a origen Z,

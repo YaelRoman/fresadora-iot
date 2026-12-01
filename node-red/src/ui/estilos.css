@@ -317,3 +317,29 @@ body.fr-activo #app-bar-actions { padding-right: 10px; }
     .fr-avisos { bottom: 56px; }
     .fr-estado { min-height: 0; padding: 12px 16px; }
 }
+
+/* placas: varios archivos que se fresan en orden */
+.fr-placa { margin-bottom: 10px; padding: 14px; }
+.fr-placa-cab { display: flex; gap: 10px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--fr-linea); }
+.fr-placa-cab > .v-icon { font-size: 28px; color: var(--fr-primario); flex: none; }
+.fr-pasos-placa { list-style: none; margin: 0; padding: 0; }
+.fr-pasos-placa > li { padding: 12px 0 10px; border-bottom: 1px dashed #dde3ec; }
+.fr-pasos-placa > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.fr-pasos-placa > li.fr-paso-sig { background: #f1f6ff; margin: 0 -14px; padding-left: 14px; padding-right: 14px; box-shadow: inset 4px 0 0 var(--fr-primario); }
+.fr-paso { display: flex; gap: 10px; align-items: flex-start; }
+.fr-paso-num {
+    flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid #b9c4d6; color: var(--fr-tinta2);
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13.5px; background: #fff; margin-top: 2px;
+}
+.fr-paso-sig .fr-paso-num { border-color: var(--fr-primario); background: var(--fr-primario); color: #fff; }
+.fr-paso-hecho .fr-paso-num { border-color: var(--fr-ok); background: var(--fr-ok); color: #fff; }
+.fr-mini-paso { width: 64px; height: 64px; }
+.fr-paso-titulo { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 16px; }
+.fr-chip-sig, .fr-chip-alt { border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.fr-chip-sig { background: var(--fr-primario); color: #fff; }
+.fr-chip-alt { background: #eef1f6; color: var(--fr-tinta2); border: 1px solid var(--fr-linea); }
+.fr-nombre-archivo { overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+.fr-paso-cambio { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: #6b4000; background: #fff4d6; border: 1px solid #f0d58a; border-radius: 10px; padding: 6px 10px; margin-bottom: 10px; }
+.fr-paso-cambio .v-icon { flex: none; }
+.fr-paso-pie { margin-top: 10px; padding-left: 42px; }
+@media (min-width: 900px) { .fr-placa { max-width: 100%; } .fr-paso-pie { max-width: 520px; } }

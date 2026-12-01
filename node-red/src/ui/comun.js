@@ -495,6 +495,65 @@ if (!window.frApp) {
             return app.condiciones().every(function (c) { return c.ok; });
         };
 
+        // ---------------------------------------------------------------- placas (trabajos de varios pasos)
+
+        // Una placa se fresa con varios archivos en orden: <placa>_<n>[letra]_<qué>.nc
+        // (p. ej. panel_1_traces_vbit.nc, panel_1c_rest.nc, panel_2_holes.nc, panel_3_outline.nc).
+        // Herramientas según pcb/README.md del proyecto; si el nombre no lo dice, no se inventa.
+        app.paso = function (archivo) {
+            var m = /^(.+?)_(\d+)([a-z]?)_(.+)\.nc$/i.exec(archivo.nombre || '');
+            if (!m) { return null; }
+            var resto = m[4].toLowerCase();
+            var tipos = [['traces', 'Aislar pistas'], ['clear', 'Limpiar cobre'], ['rest', 'Repasar'], ['holes', 'Barrenos'], ['outline', 'Contorno']];
+            var tipo = '';
+            var etiqueta = archivo.nombre;
+            for (var i = 0; i < tipos.length; i++) {
+                if (new RegExp('(^|_)' + tipos[i][0] + '(_|$)').test(resto)) { tipo = tipos[i][0]; etiqueta = tipos[i][1]; break; }
+            }
+            var herramienta = null;
+            if (/(^|_)vbit(_|$)/.test(resto)) { herramienta = { clave: 'v', texto: 'fresa en V' }; }
+            else if (/(^|_)endmill(_|$)/.test(resto)) { herramienta = { clave: 'p64', texto: 'fresa plana 1/64 in' }; }
+            else if (tipo === 'rest') { herramienta = { clave: 'v', texto: 'la misma fresa en V de las pistas' }; }
+            else if (tipo === 'clear' || tipo === 'holes' || tipo === 'outline') { herramienta = { clave: 'p32', texto: 'fresa plana 1/32 in' }; }
+            return { placa: m[1], n: parseInt(m[2], 10), letra: m[3].toLowerCase(), numero: m[2] + m[3].toLowerCase(), tipo: tipo,
+                     etiqueta: etiqueta, herramienta: herramienta, archivo: archivo };
+        };
+        // { placas: [{ nombre, pasos: [...], total_s, hechos, siguiente }], sueltos: [archivo...] }
+        app.agrupar = function (archivos) {
+            var mapa = {};
+            var placas = [];
+            var sueltos = [];
+            (archivos || []).forEach(function (a) {
+                var p = app.paso(a);
+                if (!p) { sueltos.push(a); return; }
+                var clave = p.placa.toLowerCase();
+                if (!mapa[clave]) { mapa[clave] = { nombre: p.placa, pasos: [] }; placas.push(mapa[clave]); }
+                mapa[clave].pasos.push(p);
+            });
+            placas.forEach(function (g) {
+                g.pasos.sort(function (x, y) {
+                    return x.n - y.n || (x.letra < y.letra ? -1 : (x.letra > y.letra ? 1 : 0)) || (x.archivo.nombre < y.archivo.nombre ? -1 : 1);
+                });
+                // dos archivos del mismo paso y tipo (pistas con fresa en V o plana) son alternativas
+                var cubiertos = {};
+                g.pasos.forEach(function (p) { if (p.archivo.terminado_ms) { cubiertos[p.numero + p.tipo] = true; } });
+                g.total_s = 0;
+                g.hechos = 0;
+                g.siguiente = null;
+                g.pasos.forEach(function (p, i) {
+                    var previo = i > 0 ? g.pasos[i - 1] : null;
+                    p.hecho = !!p.archivo.terminado_ms;
+                    p.alternativa = !p.hecho && !!cubiertos[p.numero + p.tipo];
+                    p.cambio = !!previo && !(previo.herramienta && p.herramienta && previo.herramienta.clave === p.herramienta.clave);
+                    p.siguiente = false;
+                    g.total_s += p.archivo.segundos_estimados || 0;
+                    if (p.hecho) { g.hechos += 1; }
+                    if (!p.hecho && !p.alternativa && !g.siguiente) { g.siguiente = p; p.siguiente = true; }
+                });
+            });
+            return { placas: placas, sueltos: sueltos };
+        };
+
         // cambia de página dentro del tablero (sin recargar)
         app.ir = function (componente, ruta) {
             var actual = componente.$route.path;

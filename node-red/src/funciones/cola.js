@@ -78,7 +78,7 @@ if (tid !== null) {
     }
 }
 if (cola.length < 5000) {
-    cola.push({ topic: sql, payload: v, _fr_cola: true });
+    cola.push({ topic: sql, payload: v, _fr_cola: true, _fr_tipo: e.tipo });
 } else {
     node.warn('cola de eventos llena: se descarta ' + e.id);
 }

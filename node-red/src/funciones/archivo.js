@@ -1,9 +1,12 @@
 // biblioteca/evento -> fr_archivo, y después se vuelve a leer la lista completa.
 //   validar ok -> INSERT ... ON DUPLICATE KEY UPDATE (la llave es el sha256)
 //   borrar ok  -> DELETE
-// Un inject al arrancar (topic "listar") solo lee la lista.
+// Un inject al arrancar y cada trabajo terminado (topic "listar") solo leen la lista.
 const LISTA = 'SELECT id, nombre, sha256, bytes, segundos_estimados, ancho_mm, alto_mm, z_min_mm, '
-            + "TIMESTAMPDIFF(MICROSECOND, '1970-01-01', creado) DIV 1000 AS creado_ms "
+            + "TIMESTAMPDIFF(MICROSECOND, '1970-01-01', creado) DIV 1000 AS creado_ms, "
+            // última vez que un trabajo con este archivo llegó a "terminado" (pasos hechos de una placa)
+            + "(SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', MAX(t.fin)) DIV 1000 FROM fr_trabajo t "
+            + "WHERE t.archivo_id = fr_archivo.id AND t.estado = 'terminado') AS terminado_ms "
             + 'FROM fr_archivo ORDER BY creado DESC, id DESC';
 if (msg.topic === 'listar') { return { topic: LISTA, payload: [] }; }
 const p = msg.payload;

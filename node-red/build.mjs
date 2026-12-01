@@ -152,7 +152,8 @@ pestana('fr_tab_bd', 'Fresadora 2 · Base de datos',
 comentario('fr_c_bd1', 0, 0, 'trabajo/evento -> fr_trabajo + fr_evento (en orden, uno a la vez)');
 mqttIn('fr_in_evento', 0, 1, 'trabajo/evento', 'trabajo/evento', ['fr_fn_cola']);
 funcion('fr_fn_cola', 1, 1, 'cola de eventos', 'cola', [['fr_my_evento']]);
-mysql('fr_my_evento', 2, 1, 'escribir evento', ['fr_fn_cola']);
+mysql('fr_my_evento', 2, 1, 'escribir evento', ['fr_fn_cola', 'fr_fn_relistar']);
+funcion('fr_fn_relistar', 3, 1, '¿terminó un trabajo?', 'relistar', [['fr_fn_archivo']]);
 nodo('fr_catch_evento', 'catch', { ...en(2, 2), name: 'error de MariaDB', scope: ['fr_my_evento'], uncaught: false, wires: [['fr_fn_cola']] });
 
 comentario('fr_c_bd2', 0, 4, 'panel/vibracion -> fr_lectura (todas con trabajo activo; 1 de cada 10 en reposo)');

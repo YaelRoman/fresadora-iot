@@ -34,8 +34,50 @@
                 <v-icon icon="mdi-folder-open-outline"></v-icon>
                 La biblioteca está vacía. Sube un archivo .nc para empezar.
             </div>
+            <!-- placas: archivos <placa>_<n>_<qué>.nc que se fresan en orden -->
+            <div v-for="g in grupos.placas" :key="'placa-' + g.nombre" class="fr-tarjeta fr-placa">
+                <div class="fr-placa-cab">
+                    <v-icon icon="mdi-layers-triple-outline"></v-icon>
+                    <div class="fr-fila-texto">
+                        <div class="fr-archivo-nombre">Placa {{ g.nombre }}</div>
+                        <div class="fr-meta">{{ g.pasos.length === 1 ? '1 paso' : g.pasos.length + ' pasos, en este orden' }} · {{ app.duracion(g.total_s) }} aprox. en total · {{ g.hechos }} de {{ g.pasos.length }} hechos</div>
+                    </div>
+                </div>
+                <ol class="fr-pasos-placa">
+                    <li v-for="p in g.pasos" :key="p.archivo.sha256" :class="{ 'fr-paso-sig': p.siguiente, 'fr-paso-hecho': p.hecho }">
+                        <div v-if="p.cambio" class="fr-paso-cambio"><v-icon icon="mdi-swap-vertical" size="18"></v-icon>Cambia la herramienta y vuelve a fijar el origen Z antes de este paso</div>
+                        <div class="fr-paso">
+                            <div class="fr-paso-num" :aria-label="'Paso ' + p.numero + (p.hecho ? ', hecho' : '')">
+                                <v-icon v-if="p.hecho" icon="mdi-check-bold" size="18"></v-icon>
+                                <span v-else>{{ p.numero }}</span>
+                            </div>
+                            <button type="button" class="fr-mini fr-mini-paso" :aria-label="'Ampliar vista previa de ' + p.archivo.nombre" @click="ver = p.archivo">
+                                <img v-if="!rotas[p.archivo.sha256]" :src="'/fresadora/preview/' + p.archivo.sha256" alt="" loading="lazy" @error="rotas[p.archivo.sha256] = true">
+                                <v-icon v-else icon="mdi-image-off-outline"></v-icon>
+                            </button>
+                            <div class="fr-fila-texto">
+                                <div class="fr-paso-titulo">
+                                    <b>Paso {{ p.numero }} · {{ p.etiqueta }}</b>
+                                    <span v-if="p.siguiente" class="fr-chip-sig">Siguiente</span>
+                                    <span v-else-if="p.alternativa" class="fr-chip-alt">Alternativa</span>
+                                </div>
+                                <div v-if="p.herramienta" class="fr-meta"><v-icon icon="mdi-screwdriver" size="15"></v-icon> {{ app.mayuscula(p.herramienta.texto) }}</div>
+                                <div class="fr-meta fr-nombre-archivo">{{ p.archivo.nombre }}</div>
+                                <div class="fr-meta">{{ app.duracion(p.archivo.segundos_estimados) }} aprox. · {{ app.bytes(p.archivo.bytes) }}<span v-if="enUso(p.archivo)"> · <b>en la máquina</b></span></div>
+                                <div v-if="p.hecho" class="fr-meta fr-si"><v-icon icon="mdi-check-circle" size="15"></v-icon> Hecho {{ app.fecha(p.archivo.terminado_ms) }}</div>
+                                <div v-else-if="p.alternativa" class="fr-meta">Este paso ya se hizo con el otro archivo.</div>
+                            </div>
+                        </div>
+                        <div class="fr-fila-pie fr-paso-pie">
+                            <v-btn color="primary" :variant="p.siguiente ? 'flat' : 'tonal'" prepend-icon="mdi-shield-key-outline" style="flex: 1" :disabled="!!noArmar" @click="pedirArmar(p.archivo, g, p)">Armar paso {{ p.numero }}</v-btn>
+                            <v-btn variant="text" color="error" icon="mdi-delete-outline" :aria-label="'Borrar ' + p.archivo.nombre" :disabled="!vivo || enUso(p.archivo)" @click="pedirBorrar(p.archivo)"></v-btn>
+                        </div>
+                    </li>
+                </ol>
+            </div>
+
             <div class="fr-archivos">
-                <div v-for="a in s.archivos" :key="a.sha256" class="fr-tarjeta">
+                <div v-for="a in grupos.sueltos" :key="a.sha256" class="fr-tarjeta">
                     <div class="fr-fila">
                         <button type="button" class="fr-mini" :aria-label="'Ampliar vista previa de ' + a.nombre" @click="ver = a">
                             <img v-if="!rotas[a.sha256]" :src="'/fresadora/preview/' + a.sha256" alt="" loading="lazy" @error="rotas[a.sha256] = true">
@@ -60,7 +102,7 @@
             <v-card v-if="armar.archivo" class="fr-dialogo">
                 <div class="fr-dialogo-titulo">
                     <v-icon icon="mdi-shield-key-outline" color="primary"></v-icon>
-                    <span>¿Armar {{ armar.archivo.nombre }}?</span>
+                    <span>¿Armar {{ armar.titulo || armar.archivo.nombre }}?</span>
                 </div>
                 <div class="fr-dialogo-cuerpo">
                     <div class="fr-fila">
@@ -72,6 +114,14 @@
                             <div>{{ app.duracion(armar.archivo.segundos_estimados) }} aprox.</div>
                             <div>{{ app.medidas(armar.archivo) }}</div>
                         </div>
+                    </div>
+                    <div v-if="armar.fuera" class="fr-banda fr-banda-aviso">
+                        <v-icon icon="mdi-alert"></v-icon>
+                        <div><b>Este no es el siguiente paso de la placa.</b> {{ armar.fuera }}</div>
+                    </div>
+                    <div v-if="armar.cambio" class="fr-banda fr-banda-info">
+                        <v-icon icon="mdi-swap-vertical"></v-icon>
+                        <div>Antes de este paso: cambia la herramienta ({{ armar.cambio }}) y vuelve a fijar el origen Z.</div>
                     </div>
                     <p>Se cortará desde el <b>origen de trabajo actual</b>: {{ origenTexto }}.</p>
                     <p>Armar no mueve la fresadora. Después tendrás 60 s para presionar el <b>botón del panel</b>, que es lo único que inicia el corte.</p>
@@ -113,12 +163,13 @@ export default {
             resultado: null,
             rotas: {},
             ver: null,
-            armar: { abierto: false, archivo: null },
+            armar: { abierto: false, archivo: null, titulo: '', fuera: '', cambio: '' },
             dlg: { abierto: false, titulo: '', lineas: [], alerta: '', bloqueo: '', boton: '', color: '', icono: '', cancelar: '', accion: null }
         };
     },
     computed: {
         vivo() { return this.app.conectado(); },
+        grupos() { return this.app.agrupar(this.s.archivos); },
         noArmar() {
             var falta = null;
             this.app.condiciones().forEach(function (c) { if (!c.ok && !falta) { falta = c; } });
@@ -182,7 +233,21 @@ export default {
                 })
                 .finally(function () { yo.subiendo = false; });
         },
-        pedirArmar(a) { this.armar = { abierto: true, archivo: a }; },
+        // g y p solo llegan cuando el archivo es un paso de una placa
+        pedirArmar(a, g, p) {
+            var fuera = '';
+            var cambio = '';
+            var titulo = '';
+            if (g && p) {
+                titulo = 'el paso ' + p.numero + ' (' + p.etiqueta + ') de la placa ' + g.nombre;
+                if (!p.siguiente) {
+                    fuera = p.hecho ? 'Este paso ya está marcado como hecho.' : (g.siguiente ? 'El siguiente es el paso ' + g.siguiente.numero + ' (' + g.siguiente.etiqueta + ').' : '');
+                    fuera += ' Puedes armarlo de todos modos.';
+                }
+                if (p.cambio) { cambio = p.herramienta ? p.herramienta.texto : 'la que pida este paso'; }
+            }
+            this.armar = { abierto: true, archivo: a, titulo: titulo, fuera: fuera.trim(), cambio: cambio };
+        },
         confirmarArmar() {
             var a = this.armar.archivo;
             this.armar.abierto = false;
