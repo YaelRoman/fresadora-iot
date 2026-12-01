@@ -56,7 +56,7 @@ class ControlService:
                  poll_s: float = 0.2, upload_dir: Path | None = None,
                  probe: Callable[[], bool] | None = None, probe_offset_mm: float = 0.08,
                  machine_poll_s: float = 0.02, write_timeout_ms: int = 200,
-                 on_step: Callable[[], None] | None = None):
+                 on_step: Callable[[], None] | None = None, vibration_alert_g: float = 0.0):
         self.bus = bus
         self.open_device = open_device
         self.library = Path(library_dir)
@@ -71,6 +71,9 @@ class ControlService:
         self.write_timeout_ms = write_timeout_ms
         self.on_step = on_step
         self.simulated = False
+        self.vibration_alert_g = vibration_alert_g     # 0 = no alert (not calibrated yet)
+        self.vibration_peak = 0.0
+        self._next_vibration_alert = 0.0
 
         self.job = Job()
         self.device = None
@@ -114,6 +117,7 @@ class ControlService:
         bus.subscribe(topic("panel/boton"), lambda t, p: self.commands.put(("boton", p)))
         bus.subscribe(topic("panel/latido"), self._on_heartbeat)
         bus.subscribe(topic("panel/estado"), self._on_panel_status)
+        bus.subscribe(topic("panel/vibracion"), self._on_vibration)
 
     # --- MQTT handlers (any thread: only touch simple attributes or queues) --------
 
@@ -121,6 +125,11 @@ class ControlService:
         if self.panel_seen_at is None:
             self.panel_resend = True
         self.panel_seen_at = self.clock()
+
+    def _on_vibration(self, _topic, payload) -> None:
+        peak = payload.get("pico_g") if isinstance(payload, dict) else None
+        if isinstance(peak, (int, float)) and not isinstance(peak, bool):
+            self.vibration_peak = max(self.vibration_peak, float(peak))
 
     def _on_panel_status(self, _topic, payload) -> None:
         if payload == contract.OFFLINE:
@@ -161,6 +170,7 @@ class ControlService:
                                     self.sending and self.offset >= len(self.data), now)
             self._run(actions)
             self._send_chunk()
+        self._vibration_alert(now)
         if self.panel_resend:
             self.panel_resend = False
             self._publish_panel()
@@ -402,6 +412,16 @@ class ControlService:
             log.exception("could not write the journal")
         self.bus.publish(topic("trabajo/evento"), payload, qos=1)
         log.info("event %s %s job=%s %s", severidad, tipo, job_id, detalle)
+
+    def _vibration_alert(self, now: float) -> None:
+        """Alert only: the threshold is not calibrated, so it never pauses the job."""
+        peak, self.vibration_peak = self.vibration_peak, 0.0
+        if (self.vibration_alert_g > 0 and peak >= self.vibration_alert_g
+                and self.job.state == CORTANDO and now >= self._next_vibration_alert):
+            self._next_vibration_alert = now + 30.0
+            self._event("vibracion_alta", "aviso",
+                        {"pico_g": round(peak, 3), "umbral_g": self.vibration_alert_g},
+                        self.job.job_id)
 
     def _publish_panel(self, buzzer: str | None = None) -> None:
         light, armado_id = self.panel_cmd
@@ -876,7 +896,8 @@ def main(argv: list[str] | None = None) -> int:
     service = ControlService(bus, open_device, library, journal, upload_dir=uploads,
                              poll_s=poll_s, probe=probe,
                              probe_offset_mm=float(env.get("PROBE_OFFSET_MM", "0.08")),
-                             on_step=on_step)
+                             on_step=on_step,
+                             vibration_alert_g=float(env.get("VIBRATION_ALERT_G", "0") or 0))
     service.simulated = args.sim
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: service.stop.set())

@@ -5,23 +5,32 @@ Local venv: `~/fresadora-venv` (pyusb, paho-mqtt, matplotlib, mpremote, esptool,
 Pi: `ssh pi-iot` (key `~/.ssh/id_ed25519_pi_claude`, temporary NOPASSWD sudo in `/etc/sudoers.d/90-claude-temp`).
 Secrets on the Pi: `/etc/fresadora/credenciales.env` (root, 600): MQTT passwords for `control`, `nodered`, `panel`, dashboard user/password.
 
-## State
+## State (updated 01:50)
 
 | Item | State | Notes |
 |---|---|---|
-| Task 1 work origin | pending | |
-| Task 2 pyusb transport | pending | |
-| Task 3 pi_spike.py | pending | script only; hardware steps are the user's |
-| Task 4 simulator | pending | |
-| Task 5 gcode + states | pending | |
-| Task 6 contract + journal | pending | |
-| Task 7 service | pending | |
-| Task 8 broker/DB | infra done on Pi 01:15 | users+ACL verified, 4 fr_ tables, user/group `fresadora`, dirs in /var/lib/fresadora; service deploy pending Task 7 |
-| Task 9 ESP32 | background agent running | |
-| Task 10 Node-RED | pending | |
-| Task 11 checklist | pending | |
-| Task 12 probe | pending | |
-| Task 13 PCB | pending | |
+| Task 1 work origin | done | |
+| Task 2 pyusb transport | done | writes one USB packet at a time so the accepted count is exact |
+| Task 3 pi_spike.py | script done | hardware steps are the user's: `docs/HANDOFF-srm20.md` "Linux / Pi results" |
+| Task 4 simulator | done | byte mode for tests, realtime mode for `--sim` |
+| Task 5 gcode + states | done | |
+| Task 6 contract + journal | done | |
+| Task 7 service | done | 151 tests; `control/tools/e2e_check.py` passes on the Pi against `--sim` |
+| Task 8 broker/DB/service | done on the Pi | service runs with `FRESADORA_ARGS=--sim` |
+| Task 9 ESP32 | done | MicroPython 1.29.0 flashed, board online (latido, LWT, reconnect verified); nothing wired, so LEDs/buzzer/MPU/button untested on hardware |
+| Task 10 Node-RED | agent running | |
+| Task 11 checklist | `docs/demo-checklist.md` written | rehearsal is the user's |
+| Task 12 probe | code + tests done, `sondear` command in the service | bench steps are the user's |
+| Task 13 PCB | agent running | |
+| Safety review of control/ | agent running | |
+
+Extras beyond the plan: `maquina/cmd override` (feed/spindle during a job), alert-only vibration
+threshold (`VIBRATION_ALERT_G`, off by default), orphan-job handling after a restart
+("Liberar máquina"), `biblioteca/cmd borrar`, CI workflow proposal in `docs/propuestas/ci-tests.yml`
+(not pushed as a workflow: the token lacks the `workflow` scope).
+
+Not deployed yet: commit with the vibration alert (deploy with `./control/deploy/deploy.sh`
+once the Node-RED agent is done testing).
 
 ## Changes made on the Pi (to review / undo)
 
@@ -36,6 +45,13 @@ Secrets on the Pi: `/etc/fresadora/credenciales.env` (root, 600): MQTT passwords
 - Task 3 hardware spike on the real mill (steps 2-6), Task 11 rehearsal, Task 12 step 5, Task 13 steps 1 and 4.
 
 ## Decisions / deviations
+
+- Event action is a 5-tuple `("event", tipo, severidad, detalle, trabajo_id)` (the plan had 4).
+- Commands use the field `accion`; job state payload carries `condiciones`, `expira_en_s`,
+  `puede_reanudar`, `maquina_ocupada_sin_trabajo` for the UI.
+- Cancel is done by the service (`0x0270`, `0x0272`, then `0x0271` when the mill shows `0x4000`
+  and the cover is closed) instead of `Machine.cancel()`, which would fail with the cover open.
+- On restart with a job still on the mill, the service pauses it (never leaves it cutting alone).
 
 - `fr_trabajo.id` is assigned by control (journal is the source of truth), not AUTO_INCREMENT.
 - `fr_archivo` has extra columns `ancho_mm`, `alto_mm`, `z_min_mm` for the library UI.

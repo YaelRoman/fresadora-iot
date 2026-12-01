@@ -527,6 +527,37 @@ class OverrideTests(ServiceCase):
         self.assertEqual(self.sim.feed_override, 100)
 
 
+class VibrationTests(ServiceCase):
+    def vibrate(self, peak):
+        self.bus.inject("panel/vibracion", {"v": 1, "seq": 1, "rms_g": peak / 3, "pico_g": peak})
+
+    def test_alert_only_while_cutting_and_rate_limited(self):
+        self.service = self.make_service(vibration_alert_g=0.5)
+        self.vibrate(0.9)                                    # no job: ignored
+        self.run_steps(2)
+        self.assertEqual(self.bus.events("vibracion_alta"), [])
+        self.start_job(BIG)
+        self.vibrate(0.2)
+        self.run_steps(1)
+        self.assertEqual(self.bus.events("vibracion_alta"), [])
+        for _ in range(5):                                   # 5 s of strong vibration
+            self.vibrate(0.9)
+            self.run_steps(5)
+        alerts = self.bus.events("vibracion_alta")
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["severidad"], "aviso")
+        self.assertEqual(alerts[0]["detalle"]["pico_g"], 0.9)
+        self.assertEqual(self.state, "CORTANDO")             # alert only: never pauses
+
+    def test_disabled_by_default_and_bad_payloads_ignored(self):
+        self.start_job(BIG)
+        self.vibrate(5.0)
+        self.bus.inject("panel/vibracion", "ruido")
+        self.bus.inject("panel/vibracion", {"pico_g": "alto"})
+        self.run_steps(2)
+        self.assertEqual(self.bus.events("vibracion_alta"), [])
+
+
 class LibraryTests(ServiceCase):
     def test_invalid_file_is_rejected_with_reason(self):
         self.run_steps(1)
