@@ -5,31 +5,56 @@ Local venv: `~/fresadora-venv` (pyusb, paho-mqtt, matplotlib, mpremote, esptool,
 Pi: `ssh pi-iot` (key `~/.ssh/id_ed25519_pi_claude`, temporary NOPASSWD sudo in `/etc/sudoers.d/90-claude-temp`).
 Secrets on the Pi: `/etc/fresadora/credenciales.env` (root, 600): MQTT passwords for `control`, `nodered`, `panel`, dashboard user/password.
 
-## State (updated 02:25)
+## When you are back: do this, in order
+
+1. **Read the two warnings before wiring the panel** (`esp32/README.md`, top of the wiring section):
+   measure the buzzer's resistance (under ~200 ohm: do not feed it from 3V3) and add the button
+   pull-up + 100 nF. Then wire and run `esp32/PRUEBA-EN-BANCO.md` (15 min).
+2. **Mill spike from the Pi** (20 min): `docs/HANDOFF-srm20.md`, section "Linux / Pi results".
+   This is the gate: `pyusb` has never talked to the mill. Write the results into that table.
+3. **Switch the service to the real mill**: in `/etc/fresadora/control.env` set `FRESADORA_ARGS=`
+   (empty), `sudo systemctl restart fresadora-control`. The dashboard's SIM badge disappears.
+4. **Rehearsal**: `docs/demo-checklist.md` (twice, first without a tool).
+5. **PCB** (stretch): measure the DevKit and check the silkscreen as listed in `pcb/README.md`
+   (row spacing is ASSUMED 25.4 mm and the row side is unverified), regenerate with
+   `pcb/panel/build.sh --row <mm>`, then mill from the dashboard.
+6. **Clean up access**: remove `/etc/sudoers.d/90-claude-temp` on the Pi and the `claude-temp-pi`
+   line in the Pi's `~/.ssh/authorized_keys`; `~/.ssh/id_ed25519_pi_claude*` and the `pi-iot`
+   entry in `~/.ssh/config` on the laptop can go too.
+7. Optional: copy `docs/propuestas/ci-tests.yml` to `.github/workflows/tests.yml` (needs a token
+   with the `workflow` scope), and open a PR from `demo-impl` to `main`.
+
+Dashboard: `http://192.168.100.113:1880/dashboard/fresadora-trabajo`; user and password are
+`DASHBOARD_USER` / `DASHBOARD_PASS` in `/etc/fresadora/credenciales.env` on the Pi
+(`sudo cat /etc/fresadora/credenciales.env`).
+
+## State (updated 05:45)
+
+Work stopped from about 02:33 to 05:40: the account's usage limit was reached.
 
 | Item | State | Notes |
 |---|---|---|
 | Task 1 work origin | done | |
-| Task 2 pyusb transport | done | writes one USB packet at a time so the accepted count is exact |
-| Task 3 pi_spike.py | script done | hardware steps are the user's: `docs/HANDOFF-srm20.md` "Linux / Pi results" |
-| Task 4 simulator | done | byte mode for tests, realtime mode for `--sim` |
-| Task 5 gcode + states | done | |
-| Task 6 contract + journal | done | |
-| Task 7 service | done | 168 tests; `control/tools/e2e_check.py` passes on the Pi against `--sim` |
+| Task 2 pyusb transport | done | one USB packet at a time, bounded by a total deadline |
+| Task 3 pi_spike.py | script done | hardware steps are the user's |
+| Task 4 simulator | done | |
+| Task 5 gcode + states | done | G-code is rebuilt in canonical form; strict about ambiguous text |
+| Task 6 contract + journal | done | job ids never reused |
+| Task 7 service | done | 168 tests; `control/tools/e2e_check.py` passes on the Pi against `--sim` (last run 02:26) |
 | Task 8 broker/DB/service | done on the Pi | service runs with `FRESADORA_ARGS=--sim` |
-| Task 9 ESP32 | done | MicroPython 1.29.0 flashed, board online (latido, LWT, reconnect verified); nothing wired, so LEDs/buzzer/MPU/button untested on hardware |
-| Task 10 Node-RED | agent running | |
+| Task 9 ESP32 | done + reviewed + fixed | 69 host tests; board online; nothing wired, so LEDs/buzzer/MPU/button untested on hardware |
+| Task 10 Node-RED | deployed (first pass committed); second UI pass in progress | 39/39 checks in `node-red/tools/prueba_tablero.mjs` on the first pass |
 | Task 11 checklist | `docs/demo-checklist.md` written | rehearsal is the user's |
-| Task 12 probe | code + tests done, `sondear` command in the service | bench steps are the user's |
-| Task 13 PCB | draft done | `pcb/README.md`: row spacing 25.4 mm ASSUMED, row side (J2 left) unverified; DRC/ERC 0; 7 jobs in `jobs/panel/` pass the checker; user must measure (9 items in the README) |
-| Safety review of control/ | done, fixes applied and deployed (commit 68ea029) | open hardware questions added to `docs/HANDOFF-srm20.md` |
+| Task 12 probe | code + tests + `sondear` command | bench steps are the user's |
+| Task 13 PCB | draft done | assumptions in `pcb/README.md` |
+| Reviews | control/ and esp32/ reviewed independently, findings fixed | open hardware questions in `docs/HANDOFF-srm20.md` |
 
-Extras beyond the plan: `maquina/cmd override` (feed/spindle during a job), alert-only vibration
-threshold (`VIBRATION_ALERT_G`, off by default), orphan-job handling after a restart
-("Liberar máquina"), `biblioteca/cmd borrar`, CI workflow proposal in `docs/propuestas/ci-tests.yml`
-(not pushed as a workflow: the token lacks the `workflow` scope).
+Extras beyond the plan: `maquina/cmd override`, alert-only vibration threshold
+(`VIBRATION_ALERT_G`, off), orphan-job handling ("Liberar máquina"), `biblioteca/cmd borrar`,
+pause/cancel verified against the mill's status with retries, CI workflow proposal
+(`docs/propuestas/ci-tests.yml`), bench checklist for the panel, dashboard login that also
+covers the Dashboard 2.0 socket.
 
-Pending: rerun `e2e_check.py` on the Pi after the Node-RED agent finishes (they share the simulator).
 Local extra venv made by the PCB agent: `~/fresadora-pcb-venv` (pcbnew + shapely).
 
 ## Changes made on the Pi (to review / undo)
@@ -37,6 +62,9 @@ Local extra venv made by the PCB agent: `~/fresadora-pcb-venv` (pcbnew + shapely
 - `/etc/mosquitto/conf.d/fresadora.conf` + `/etc/mosquitto/fresadora.acl` (Ordenmoria keeps `#`); users `control`, `nodered`, `panel` added to `/etc/mosquitto/passwd` (backup `passwd.bak-fresadora`).
 - MariaDB `iot08`: tables `fr_archivo`, `fr_trabajo`, `fr_evento`, `fr_lectura`; grants to `iot08@localhost`.
 - System user/group `fresadora`; `ordenmoria` added to group `fresadora`; `/var/lib/fresadora/{trabajos,diario,subidas}`; `/etc/fresadora/`.
+- Node-RED: 76 `fr_*` nodes merged into `~/.node-red/flows.json` (the 142 original nodes untouched), `fr_broker` credential in `flows_cred.json`, one marked block appended to `settings.js` (`httpNodeAuth`, socket check, upload limit; file mode now 600). Original state: `~/.node-red/backup-fresadora-20261201-013844/`. `nodered` was restarted several times.
+- `fresadora-control` systemd service installed (`/opt/fresadora`, `/etc/fresadora/control.env`, udev rule `/etc/udev/rules.d/99-srm20.rules`), running in simulator mode.
+- ESP32: erased and flashed with MicroPython 1.29.0 + the panel firmware.
 - apt: Debian package lists were empty (0-byte files); removed and re-fetched. Installed `python3-usb`, `python3-matplotlib`.
 
 ## Pendiente del usuario
