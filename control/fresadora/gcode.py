@@ -248,24 +248,26 @@ def render_preview(text: str, png_path: Path) -> None:
     path = moves(text)
     cuts = [(m.start[:2], m.end[:2]) for m in path if not m.rapid and m.start[:2] != m.end[:2]]
     rapids = [(m.start[:2], m.end[:2]) for m in path if m.rapid and m.start[:2] != m.end[:2]]
-    figure, axes = pyplot.subplots(figsize=(4, 4), dpi=110)
+    figure, axes = pyplot.subplots(figsize=(4, 4), dpi=120)
     try:
         figure.patch.set_facecolor("#10151c")
         axes.set_facecolor("#10151c")
         if rapids:
-            axes.add_collection(LineCollection(rapids, colors="#5b6b7d", linewidths=0.7,
+            axes.add_collection(LineCollection(rapids, colors="#7f93a8", linewidths=1.0,
                                                linestyles="dashed"))
         if cuts:
-            axes.add_collection(LineCollection(cuts, colors="#4fc3f7", linewidths=1.1))
-        axes.plot([0], [0], marker="+", color="#ffb74d", markersize=11, markeredgewidth=1.6)
+            axes.add_collection(LineCollection(cuts, colors="#4fc3f7",
+                                               linewidths=2.2 if len(cuts) < 400 else 1.2,
+                                               capstyle="round"))
+        axes.plot([0], [0], marker="+", color="#ffb74d", markersize=16, markeredgewidth=2.4)
         axes.autoscale()
         axes.margins(0.08)
         axes.set_aspect("equal", adjustable="datalim")
-        axes.tick_params(colors="#9fb0c3", labelsize=7)
+        axes.tick_params(colors="#9fb0c3", labelsize=8)
         for spine in axes.spines.values():
             spine.set_color("#2c3a4a")
-        axes.set_xlabel("X mm", color="#9fb0c3", fontsize=7)
-        axes.set_ylabel("Y mm", color="#9fb0c3", fontsize=7)
+        axes.set_xlabel("X mm", color="#9fb0c3", fontsize=8)
+        axes.set_ylabel("Y mm", color="#9fb0c3", fontsize=8)
         axes.grid(True, color="#1e2936", linewidth=0.5)
         figure.tight_layout(pad=0.6)
         figure.savefig(png_path, facecolor=figure.get_facecolor())
