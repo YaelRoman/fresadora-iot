@@ -122,3 +122,67 @@ cover checks) that a new interface should keep.
 - `0x0260` (sent before move-to-origin XY) and `0x0FFF` meanings unknown.
 - Other machine errors besides "command refused" have never been observed.
 - The code is a single module, not packaged; no service, API, auth or UI yet.
+
+## Linux / Pi results
+
+Status 2026-12-01: **not yet run on the real mill.** Everything below the line "Verified
+without the mill" was checked against the simulator only. The hardware steps are Task 3 of
+`docs/superpowers/plans/2026-12-01-fresadora-iot-demo.md` and take about 20 minutes.
+
+### How to run the spike (user, at the mill)
+
+No tool fitted, nothing on the bed, cover closed, VPanel not connected.
+
+```bash
+ssh pi-iot
+sudo systemctl stop fresadora-control          # the service owns the USB device otherwise
+cd /opt/fresadora
+sudo -u fresadora python3 tools/pi_spike.py id
+sudo -u fresadora python3 tools/pi_spike.py jog
+sudo -u fresadora python3 tools/pi_spike.py origin
+sudo -u fresadora python3 tools/pi_spike.py air /path/to/jobs/air-test.nc
+sudo -u fresadora python3 tools/pi_spike.py air /path/to/jobs/air-test-spindle.nc
+sudo -u fresadora python3 tools/pi_spike.py pause-test /path/to/jobs/air-test.nc
+```
+
+Then switch the service to the real mill: in `/etc/fresadora/control.env` set
+`FRESADORA_ARGS=` (empty) and `sudo systemctl start fresadora-control`.
+
+| Step | Expected | Result |
+|---|---|---|
+| `id` | `MFG:Roland;CMD:RML-1;MDL:SRM-20;…`, state `0x82`, position and origin printed | _pending_ |
+| `id` fails with `Resource busy` | `usblp` holds the device: `echo 'blacklist usblp' \| sudo tee /etc/modprobe.d/no-usblp.conf`, replug | _pending_ |
+| `jog` | X moves +1 mm and back | _pending_ |
+| `origin` | read-back equals the write (first time `0x3336` is sent by our code) | _pending_ |
+| `air air-test.nc` | `0x983` → `0x83` → `0x82`, about 35 s | _pending_ |
+| `air air-test-spindle.nc` | `0x10103` / `0x10903`, spindle reading ≈ 8400 | _pending_ |
+| `pause-test` | pause, resume and cancel take effect; note the delays printed | _pending_ |
+
+Questions the output answers (write the numbers here):
+
+- Bulk OUT packet size reported by `id`: _pending_ (64 expected; `write_job` sends one packet at a time).
+- Does `write_job` block until the mill consumes data, or return at once? Time per 4096-byte chunk: _pending_
+- With a long file, how many bytes does the mill take before writes start timing out (its buffer)? _pending_
+- Spindle reading with `M03` and no VPanel: _pending_
+- Pause / resume / cancel latency: _pending_
+
+**Gate:** if `id` or `air` cannot pass, stop: the fallback is the Windows bridge (spec §4, approach B).
+
+### Verified without the mill (simulator, on the Pi)
+
+- `fresadora-control --sim` runs as a systemd service; `control/tools/e2e_check.py` passes
+  (upload/validate, arm, button, progress, cover pause, resume with button, cancel, jog,
+  USB loss and recovery, journal replay, ACL blocking a forged button).
+- 145 unit/integration tests in `control/`.
+
+### Assumptions built into the service that the spike must confirm
+
+1. A bulk write that times out transferred nothing (packet-sized writes make this exact). If
+   the spike shows duplicated or missing G-code lines after a pause, this is the first suspect.
+2. While the job is paused the mill simply stops accepting data; the service keeps polling and
+   never treats that as a failure.
+3. `0x0271` after `0x0272` is refused while the cover is open; the service retries once the
+   cover closes (state shows `0x4000`).
+4. After a USB loss the mill homes (`0x980`) and the service waits for `0x82` before reading the
+   origin. If only the cable was pulled and the mill kept its job, the service pauses that
+   orphan job and the dashboard offers "Liberar máquina".
