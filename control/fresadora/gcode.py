@@ -18,8 +18,12 @@ ALLOWED_M = {3, 5, 30}
 UNITS_PER_MM = 1000
 
 _COMMENT = re.compile(r"\(([^()]*)\)")
-_WORD = re.compile(r"([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))")
+_WORD = re.compile(r"([A-Za-z])([-+]?(?:\d+\.?\d*|\.\d+))")
+_CODE = re.compile(r"\d{1,3}")
 _BAD_IN_COMMENT = set("[]\"'")
+MAX_COORD_MM = 1000.0
+MAX_FEED = 3000.0
+REQUIRED_SETUP = (21, 90, 54)      # mm, absolute, work coordinates: the bounds assume all three
 
 
 @dataclass(frozen=True)
@@ -48,7 +52,12 @@ def _bad(reason: str) -> Checked:
 
 
 def _parse(text: str):
-    """Yield (line_number, words) or raise ValueError(reason)."""
+    """Yield (line_number, words) or raise ValueError(reason).
+
+    Deliberately strict: a word is a letter glued to its number, words are
+    separated by blanks, and nothing else may be on the line. Anything the
+    mill could read differently from us is refused rather than guessed.
+    """
     for number, raw in enumerate(text.split("\n"), 1):
         line = raw.strip()
         for comment in _COMMENT.findall(line):
@@ -57,15 +66,13 @@ def _parse(text: str):
         line = _COMMENT.sub(" ", line)
         if "(" in line or ")" in line:
             raise ValueError(f"comentario sin cerrar (línea {number})")
-        words = _WORD.findall(line)
-        rest = _WORD.sub("", line).strip()
-        if rest:
-            raise ValueError(f"código no permitido: {rest.split()[0][:20]}")
-        yield number, [(letter.upper(), value) for letter, value in words]
-
-
-def _word_name(letter: str, value: str) -> str:
-    return f"{letter}{value}"
+        words = []
+        for token in line.split():
+            match = _WORD.fullmatch(token)
+            if not match:
+                raise ValueError(f"código no permitido: {token[:20]}")
+            words.append((match.group(1).upper(), match.group(2)))
+        yield number, words
 
 
 def moves(text: str) -> list[Move]:
@@ -96,7 +103,18 @@ def moves(text: str) -> list[Move]:
     return result
 
 
+def _number(value: float) -> str:
+    return f"{value:.3f}"
+
+
 def check(data: bytes) -> Checked:
+    """Validate a job and rebuild it in one canonical spelling.
+
+    The stored text is written from the parsed words (upper case, `G00`/`G01`,
+    three decimals, one group of words per line, comments dropped, CRLF), in
+    the same style as the PCB files already milled on this machine, so what the
+    mill receives is exactly what was checked.
+    """
     if not data or not data.strip():
         return _bad("archivo vacío")
     if len(data) > MAX_BYTES:
@@ -105,58 +123,91 @@ def check(data: bytes) -> Checked:
         text = data.decode("ascii")
     except UnicodeDecodeError:
         return _bad("no es ASCII")
-    if any(ord(c) < 32 and c not in "\r\n\t" for c in text):
+    if any((ord(c) < 32 and c not in "\r\n\t") or ord(c) == 127 for c in text):
         return _bad("no es ASCII")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    while lines and not lines[-1].strip():
-        lines.pop()
-    normalised = "\r\n".join(line.rstrip() for line in lines) + "\r\n"
 
     low = [math.inf] * 3
     high = [-math.inf] * 3
+    used = [False] * 3
+    out: list[str] = []
+    setup: set[int] = set()
     mode = None
     feed = 0.0
     spindle = ended = False
     try:
         for number, words in _parse("\n".join(lines)):
-            if ended and words:
+            if not words:
+                continue
+            if ended:
                 return _bad(f"código después de M30 (línea {number})")
-            has_axis = False
+            letters = [letter for letter, _ in words]
+            for letter in set(letters):
+                if letter != "G" and letters.count(letter) > 1:
+                    return _bad(f"{letter} repetida en la línea {number}")
+            codes: list[str] = []
+            axes: list[str] = []
+            feed_word = ""
+            motion = None
             for letter, value in words:
-                name = _word_name(letter, value)
-                if letter == "G":
-                    code = float(value)
-                    if code != int(code) or int(code) not in ALLOWED_G:
+                name = f"{letter}{value}"
+                if letter in "GM":
+                    if not _CODE.fullmatch(value):
                         return _bad(f"código no permitido: {name}")
-                    if int(code) in (0, 1):
-                        mode = int(code)
-                elif letter == "M":
-                    code = float(value)
-                    if code != int(code) or int(code) not in ALLOWED_M:
+                    code = int(value)
+                    if code not in (ALLOWED_G if letter == "G" else ALLOWED_M):
                         return _bad(f"código no permitido: {name}")
-                    spindle = spindle or int(code) == 3
-                    ended = ended or int(code) == 30
+                    if letter == "G" and code in (0, 1):
+                        if motion is not None:
+                            return _bad(f"dos movimientos en la línea {number}")
+                        motion = code
+                    elif letter == "G":
+                        setup.add(code)
+                        codes.append(f"G{code:02d}")
+                    else:
+                        if len(words) > 1:
+                            return _bad(f"{name} debe ir solo en su línea ({number})")
+                        spindle = spindle or code == 3
+                        ended = ended or code == 30
+                        codes.append(f"M{code:02d}")
                 elif letter == "F":
                     feed = float(value)
-                    if feed <= 0:
+                    if not 0 < feed <= MAX_FEED:
                         return _bad(f"avance inválido: {name}")
+                    feed_word = f"F{feed:.0f}" if feed == int(feed) else f"F{feed:.1f}"
                 elif letter in "XYZ":
                     index = "XYZ".index(letter)
                     number_value = float(value)
+                    if abs(number_value) > MAX_COORD_MM:
+                        return _bad(f"coordenada fuera de rango: {name[:20]}")
                     low[index] = min(low[index], number_value)
                     high[index] = max(high[index], number_value)
-                    has_axis = True
+                    used[index] = True
+                    axes.append(f"{letter}{_number(number_value)}")
                 else:
                     return _bad(f"código no permitido: {name}")
-            if has_axis:
+            if motion is not None:
+                mode = motion
+            if axes:
                 if mode is None:
                     return _bad(f"movimiento sin G00/G01 (línea {number})")
+                missing = [f"G{c}" for c in REQUIRED_SETUP if c not in setup]
+                if missing:
+                    return _bad(f"falta {' '.join(missing)} antes del primer movimiento")
                 if mode == 1 and feed <= 0:
                     return _bad(f"G01 sin avance F (línea {number})")
+            out.extend(codes)
+            if axes:
+                words_out = [f"G{mode:02d}"] + axes + ([feed_word] if feed_word else [])
+                out.append(" ".join(words_out))
+            elif feed_word or motion is not None:
+                out.append(" ".join(([f"G{motion:02d}"] if motion is not None else [])
+                                    + ([feed_word] if feed_word else [])))
     except ValueError as error:
         return _bad(str(error))
     if not ended:
         return _bad("sin M30")
+    normalised = "\r\n".join(out) + "\r\n"
 
     seconds = cut = 0.0
     for move in moves(normalised):
@@ -166,9 +217,9 @@ def check(data: bytes) -> Checked:
             cut += distance
     return Checked(
         True, "", normalised,
-        tuple(0.0 if v == math.inf else v for v in low),
-        tuple(0.0 if v == -math.inf else v for v in high),
-        seconds, len(lines), spindle, cut)
+        tuple(low[i] if used[i] else 0.0 for i in range(3)),
+        tuple(high[i] if used[i] else 0.0 for i in range(3)),
+        seconds, len(out), spindle, cut)
 
 
 def fits(checked: Checked, origin, low, high) -> bool:

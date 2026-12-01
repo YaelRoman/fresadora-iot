@@ -8,6 +8,8 @@ Wire format checked against capture 03-set-origin-xy (see docs/PROTOCOL.md):
 """
 from __future__ import annotations
 
+import time
+
 import usb.core
 import usb.util
 
@@ -75,20 +77,26 @@ class PyUsbDevice:
         self._control(0x41, 1, value, vendor_set_request(value, payload))
 
     def write_job(self, data: bytes, timeout_ms: int = 1000) -> int:
-        """Send job bytes; return how many the mill accepted.
+        """Send job bytes; return how many the mill accepted within `timeout_ms`.
 
         The mill stops taking data while its buffer is full or the job is
         paused, so a timeout is normal and means "try again later". pyusb does
         not report how much of a timed-out transfer went through, so data goes
         out one USB packet at a time: a packet is either taken or not, and the
-        count stays exact.
+        count stays exact. `timeout_ms` also bounds the whole call, so a mill
+        that drips packets slowly cannot keep the caller away from its status
+        polling for long.
         """
         sent = 0
         view = memoryview(data)
+        deadline = time.monotonic() + timeout_ms / 1000
         while sent < len(view):
+            left_ms = int((deadline - time.monotonic()) * 1000)
+            if left_ms <= 0:
+                return sent
             piece = view[sent:sent + self.packet_size]
             try:
-                written = self.device.write(BULK_OUT, bytes(piece), timeout_ms)
+                written = self.device.write(BULK_OUT, bytes(piece), max(left_ms, 1))
             except usb.core.USBTimeoutError:
                 return sent
             except usb.core.USBError as error:

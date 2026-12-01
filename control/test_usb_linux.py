@@ -62,7 +62,9 @@ class PyUsbDeviceTests(unittest.TestCase):
         self.assertEqual(self.device.write_job(b"G21\r\n"), 0)
         self.fake.write_error = None
         self.assertEqual(self.device.write_job(b"G21\r\n"), 5)
-        self.assertEqual(self.fake.writes, [(0x01, b"G21\r\n", 1000)])
+        endpoint, data, timeout = self.fake.writes[0]
+        self.assertEqual((endpoint, data), (0x01, b"G21\r\n"))
+        self.assertTrue(900 <= timeout <= 1000)
 
     def test_write_job_counts_whole_packets_before_a_timeout(self):
         data = bytes(range(256)) * 2            # 512 bytes = 8 packets of 64
@@ -72,6 +74,21 @@ class PyUsbDeviceTests(unittest.TestCase):
         self.fake.accept = None
         self.assertEqual(self.device.write_job(data[192:]), 320)
         self.assertEqual(b"".join(w[1] for w in self.fake.writes), data)
+
+    def test_write_job_stops_at_its_deadline_even_if_packets_trickle(self):
+        import time
+        original = self.fake.write
+
+        def slow(endpoint, data, timeout):
+            time.sleep(0.02)                     # the mill frees one packet every 20 ms
+            return original(endpoint, data, timeout)
+        self.fake.write = slow
+        began = time.monotonic()
+        sent = self.device.write_job(bytes(4096), timeout_ms=100)
+        self.assertLess(time.monotonic() - began, 0.25)
+        self.assertTrue(0 < sent < 4096)
+        self.assertEqual(sent % 64, 0)
+        self.assertEqual(sum(len(w[1]) for w in self.fake.writes), sent)
 
     def test_other_usb_error_becomes_oserror(self):
         self.fake.write_error = usb.core.USBError("No such device", errno=19)

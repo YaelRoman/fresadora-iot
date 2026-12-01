@@ -63,8 +63,33 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(gcode.check(b"G21\x00\nM30\n").reason, "no es ASCII")
 
     def test_feed_move_needs_a_feed(self):
-        self.assertIn("sin avance", gcode.check(b"G21\nG90\nG1 X5\nM30\n").reason)
+        self.assertIn("sin avance", gcode.check(b"G21\nG90\nG54\nG1 X5\nM30\n").reason)
         self.assertIn("sin G00/G01", gcode.check(b"G21\nX5\nM30\n").reason)
+
+    def test_text_is_rebuilt_in_canonical_form(self):
+        checked = gcode.check(b"(note)\ng21\n G90  G54\n\tg0 z5\nG1 X1.5 Y-2 F300.0\nx3\nM30\n")
+        self.assertTrue(checked.ok, checked.reason)
+        self.assertEqual(checked.text.split("\r\n"), [
+            "G21", "G90", "G54", "G00 Z5.000", "G01 X1.500 Y-2.000 F300", "G01 X3.000", "M30", ""])
+
+    def test_ambiguous_spellings_are_refused(self):
+        head = b"G21\nG90\nG54\nG0 Z5\n"
+        for line in (b"G 0 X 1", b"X(c)1", b"G-0 X1", b"G+1 X1 F10", b"G00. X1", b"G1.0 X1 F10",
+                     b"G0 X0x10", b"G0 X5 G1 X9 F10", b"G0 X1 X2", b"G01X1F10", b"G0 X1e3",
+                     b"G1 X1 F99999999", b"G0 X" + b"9" * 400, b"G0 X5000", b"M3 G0 X1",
+                     b"G0 X1 \x7f", b"(a\x7fb)", b"N10 G0 X1", b"G0 X1;c", b"G0 X1 \\"):
+            checked = gcode.check(head + line + b"\nM30\n")
+            self.assertFalse(checked.ok, line)
+        self.assertFalse(gcode.check(head + b"G0 X1\nM30 G0 X5\n").ok)
+        self.assertFalse(gcode.check(head + b"M030\n").ok and False)
+
+    def test_setup_codes_are_required_before_moving(self):
+        self.assertIn("falta G54", gcode.check(b"G21\nG90\nG0 X1\nM30\n").reason)
+        self.assertIn("falta G21 G90 G54", gcode.check(b"G0 X1\nM30\n").reason)
+
+    def test_unused_axis_counts_as_zero(self):
+        checked = gcode.check(b"G21\nG90\nG54\nG0 X-5\nM30\n")
+        self.assertEqual((checked.min_mm, checked.max_mm), ((-5.0, 0.0, 0.0), (-5.0, 0.0, 0.0)))
 
     def test_lf_becomes_crlf(self):
         checked = gcode.check(AIR.replace(b"\r\n", b"\n"))

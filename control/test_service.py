@@ -13,7 +13,8 @@ from sim import SimMachine
 
 JOBS = Path(__file__).resolve().parent.parent / "jobs"
 AIR = (JOBS / "air-test.nc").read_bytes()
-AIR_CRLF = AIR.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+from fresadora import gcode
+AIR_SENT = gcode.check(AIR).text.encode()       # what the mill receives: canonical spelling
 BIG = b"G21\r\nG90\r\nG54\r\nG0 Z10\r\n" + b"G1 X20 Y0 F300\r\nG1 X0 Y0\r\n" * 900 + b"M30\r\n"
 
 
@@ -140,7 +141,7 @@ class JobTests(ServiceCase):
         self.press()
         self.run_steps(100, until=lambda: self.state == "LISTO")
         self.assertEqual(self.sim.state, 0x82)
-        self.assertEqual(self.sim.consumed, len(AIR_CRLF))
+        self.assertEqual(self.sim.consumed, len(AIR_SENT))
         kinds = [e["tipo"] for e in self.bus.events()]
         self.assertEqual(kinds, ["armado", "iniciado", "terminado"])
         job_id = self.bus.events("iniciado")[0]["trabajo_id"]
@@ -193,9 +194,9 @@ class JobTests(ServiceCase):
         self.assertEqual(self.state, "ARMADO")
         self.assertEqual(self.sent_to_mill(0x0271), 0)       # needs the button again
         self.press()
-        self.run_steps(600, until=lambda: self.state == "LISTO")
+        self.run_steps(1200, until=lambda: self.state == "LISTO")
         self.assertEqual(self.sent_to_mill(0x0271), 1)
-        self.assertEqual(self.sim.consumed, len(BIG))
+        self.assertEqual(self.sim.consumed, len(self.service.data))
         self.assertEqual([e["tipo"] for e in self.bus.events()][-3:],
                          ["rearmado", "reanudado", "terminado"])
 
@@ -207,7 +208,7 @@ class JobTests(ServiceCase):
         self.assertEqual(self.service.offset, self.sim.buffer_limit)
         self.sim.consume_rate = 512
         self.run_steps(300, until=lambda: self.state == "LISTO")
-        self.assertEqual(self.sim.consumed, len(BIG))
+        self.assertEqual(self.sim.consumed, len(self.service.data))
 
     def test_panel_heartbeat_loss_pauses(self):
         self.start_job(BIG)
@@ -358,6 +359,164 @@ class JobTests(ServiceCase):
         self.run_steps(2)
         self.assertEqual(self.state, "LISTO")
         self.assertEqual(len(self.bus.events("rechazado")), 2)
+
+
+class StubbornMillTests(ServiceCase):
+    """The simulator obeys at once; the real mill may refuse, lag or miss a command."""
+
+    def refuse(self, command, times):
+        original = self.sim.vendor_set
+        left = [times]
+
+        def vendor_set(value, payload=b""):
+            if value == command and left[0] > 0:
+                left[0] -= 1
+                self.sim.sets.append((value, payload))
+                self.sim.busy_polls = 2
+                self.sim._refused = True         # flag 0x10 and no effect
+                return
+            original(value, payload)
+        self.sim.vendor_set = vendor_set
+
+    def test_refused_pause_is_retried_until_the_mill_shows_it(self):
+        self.start_job(BIG)
+        self.refuse(0x0270, 2)
+        self.cmd("trabajo", "pausar")
+        self.run_steps(3)
+        self.assertEqual(self.state, "PAUSADO")
+        self.assertFalse(self.sim.state & srm20.STATE_PAUSED)    # still cutting: keep trying
+        self.run_steps(15)
+        self.assertTrue(self.sim.state & srm20.STATE_PAUSED)
+        self.assertEqual(self.sent_to_mill(0x0270), 3)
+        self.run_steps(15)
+        self.assertEqual(self.sent_to_mill(0x0270), 3)           # and stops once it took effect
+
+    def test_refused_pause_during_cancel_is_retried_and_light_is_not_green(self):
+        self.start_job(BIG)
+        self.refuse(0x0270, 2)
+        self.cmd("trabajo", "cancelar")
+        self.run_steps(3)
+        self.assertEqual(self.state, "LISTO")
+        self.assertTrue(self.bus.last("trabajo/estado")["cancelando"])
+        self.assertFalse(self.bus.last("trabajo/estado")["condiciones"]["maquina_lista"])
+        self.assertNotEqual(self.bus.last("panel/cmd")["luz"], "verde")
+        self.run_steps(20)
+        self.assertEqual(self.sim.state, 0x82)
+        self.assertIn(0x0272, [c for c, _ in self.sim.sets])
+        self.assertFalse(self.bus.last("trabajo/estado")["cancelando"])
+        self.assertEqual(self.bus.last("panel/cmd")["luz"], "verde")
+
+    def test_cancel_before_the_job_bit_shows_still_cancels(self):
+        original = self.sim.vendor_get
+        hidden = [0]
+
+        def vendor_get(value, length):                           # job bit lags the first write
+            data = original(value, length)
+            if value == srm20.VALUE_STATUS and hidden[0] > 0 and self.sim.state & 1:
+                hidden[0] -= 1
+                return (0x82).to_bytes(4, "little") + data[4:]
+            return data
+        self.sim.vendor_get = vendor_get
+        self.run_steps(3)
+        sha, _ = self.upload(BIG)
+        self.cmd("trabajo", "armar", archivo_sha256=sha)
+        self.run_steps(2)
+        self.press()
+        hidden[0] = 12
+        self.run_steps(1)
+        self.assertGreater(self.sim.job_writes, 0)
+        self.cmd("trabajo", "cancelar")
+        self.run_steps(2)
+        self.assertTrue(self.bus.last("trabajo/estado")["cancelando"])
+        self.run_steps(30)
+        self.assertIn(0x0272, [c for c, _ in self.sim.sets])
+        self.assertEqual(self.sim.state, 0x82)
+        self.assertFalse(self.bus.last("trabajo/estado")["cancelando"])
+
+    def test_cover_opened_and_closed_between_polls_is_still_a_pause(self):
+        self.start_job(BIG)
+        self.run_steps(5)
+        self.sim.open_cover()
+        self.sim.close_cover()                                   # faster than one poll
+        self.run_steps(3)
+        self.assertEqual((self.state, self.service.job.reason), ("PAUSADO", "maquina"))
+        self.assertEqual(self.sent_to_mill(0x0271), 0)
+        self.cmd("trabajo", "reanudar")
+        self.run_steps(2)
+        self.press()
+        self.run_steps(5)
+        self.assertEqual(self.state, "CORTANDO")
+        self.assertFalse(self.sim.state & srm20.STATE_PAUSED)
+
+    def test_refused_resume_ends_paused_with_the_right_light(self):
+        self.start_job(BIG)
+        self.cmd("trabajo", "pausar")
+        self.run_steps(3)
+        self.cmd("trabajo", "reanudar")
+        self.run_steps(2)
+        self.refuse(0x0271, 1)
+        self.press()
+        self.run_steps(2)
+        self.assertEqual(self.state, "PAUSADO")
+        self.assertEqual(self.bus.events("reanudado"), [])
+        self.assertEqual(self.bus.last("panel/cmd")["luz"], "ambar")
+        self.assertTrue(self.sim.state & srm20.STATE_PAUSED)
+
+    def test_bad_status_after_resume_is_not_a_refused_resume(self):
+        self.start_job(BIG)
+        self.cmd("trabajo", "pausar")
+        self.run_steps(3)
+        self.cmd("trabajo", "reanudar")
+        self.run_steps(2)
+        self.press()
+        self.sim.short_ext = 30                                  # short status blocks for a while
+        self.run_steps(2)
+        self.assertEqual(self.state, "CORTANDO")
+        self.assertFalse(self.sim.state & srm20.STATE_PAUSED)
+
+    def test_button_after_expiry_does_not_start(self):
+        self.run_steps(3)
+        sha, _ = self.upload()
+        self.cmd("trabajo", "armar", archivo_sha256=sha)
+        self.run_steps(2)
+        armado_id = self.bus.last("panel/cmd")["armado_id"]
+        self.clock.now += 70                                     # a long stall, then the press
+        self.bus.inject("panel/latido", {"v": 1, "seq": 9})
+        self.bus.inject("panel/boton", {"v": 1, "id": "b-late", "armado_id": armado_id})
+        self.service.step()
+        self.assertEqual(self.state, "LISTO")
+        self.assertEqual(self.sim.job_writes, 0)
+        self.assertEqual(self.bus.events("iniciado"), [])
+
+    def test_button_with_the_cover_just_opened_does_not_start(self):
+        self.run_steps(3)
+        sha, _ = self.upload()
+        self.cmd("trabajo", "armar", archivo_sha256=sha)
+        self.run_steps(2)
+        self.sim.open_cover()
+        self.press()
+        self.run_steps(2)
+        self.assertEqual(self.state, "LISTO")
+        self.assertEqual(self.bus.events("iniciado"), [])
+        self.assertEqual(self.sim.job_writes, 0)
+
+    def test_spindle_left_on_blocks_arming(self):
+        self.sim.state = 0x10182
+        self.run_steps(3)
+        sha, _ = self.upload()
+        self.cmd("trabajo", "armar", archivo_sha256=sha)
+        self.run_steps(2)
+        self.assertEqual(self.state, "LISTO")
+
+    def test_odd_command_text_does_not_break_the_poll(self):
+        self.run_steps(3)
+        self.bus.inject("maquina/cmd", {"v": 1, "id": "x1", "accion": "\ud800"})
+        self.bus.inject("trabajo/cmd", {"v": 1, "id": "x2", "accion": ["armar"]})
+        self.bus.inject("trabajo/cmd", [[[]]])
+        self.run_steps(3)
+        self.cmd("maquina", "jog", eje="x", mm=1)
+        self.run_steps(2)
+        self.assertEqual(self.sim.position[0], 51000)
 
 
 class RecoveryTests(ServiceCase):
@@ -512,9 +671,10 @@ class OverrideTests(ServiceCase):
         for fields in (dict(avance=5), dict(avance=250), dict(husillo=10), dict(husillo=120),
                        dict(avance="50"), dict(avance=True), dict()):
             self.cmd("maquina", "override", **fields)
+        self.cmd("maquina", "override", avance=37)                # VPanel only sends steps of 10
         self.run_steps(2)
         self.assertEqual((self.sim.feed_override, self.sim.override), (100, 100))
-        self.assertEqual(len(self.bus.events("rechazado")), 8)
+        self.assertEqual(len(self.bus.events("rechazado")), 9)
 
     def test_next_job_starts_at_100_again(self):
         self.start_job()
@@ -587,7 +747,7 @@ class LibraryTests(ServiceCase):
         self.run_steps(1)
         sha, reply = self.upload(AIR.replace(b"\r\n", b"\n"))
         self.assertTrue(reply["ok"])
-        self.assertEqual((self.root / "trabajos" / f"{sha}.nc").read_bytes(), AIR_CRLF)
+        self.assertEqual((self.root / "trabajos" / f"{sha}.nc").read_bytes(), AIR_SENT)
         meta = json.loads((self.root / "trabajos" / f"{sha}.json").read_text())
         self.assertEqual(meta["nombre"], "air-test.nc")
         self.assertEqual(meta["max_mm"], [20.0, 20.0, 10.0])

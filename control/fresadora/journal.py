@@ -9,6 +9,7 @@ from pathlib import Path
 START = "iniciado"
 END = {"terminado", "cancelado", "falla", "interrumpido"}
 MACHINE = 0     # journal id for events without a job
+MAX_MACHINE_BYTES = 1_000_000
 
 
 class Journal:
@@ -24,11 +25,30 @@ class Journal:
         return sorted(i for i in ids if i != MACHINE)
 
     def next_id(self) -> int:
+        """Reserve the next job id. Ids are never reused, even if journal files are deleted
+        or a write failed: MariaDB keys its rows by them."""
+        counter = self.dir / "siguiente"
+        try:
+            last = int(counter.read_text().strip())
+        except (OSError, ValueError):
+            last = 0
         ids = self.job_ids()
-        return (ids[-1] + 1) if ids else 1
+        new = max(last, ids[-1] if ids else 0) + 1
+        try:
+            counter.write_text(str(new))
+        except OSError:
+            pass
+        return new
 
     def append(self, job_id: int | None, payload: dict) -> None:
-        with self._path(job_id or MACHINE).open("a", encoding="utf-8") as handle:
+        path = self._path(job_id or MACHINE)
+        if not job_id:
+            try:        # the machine-level file is the only one that grows without end
+                if path.stat().st_size > MAX_MACHINE_BYTES:
+                    path.replace(path.with_suffix(".jsonl.1"))
+            except OSError:
+                pass
+        with path.open("a", encoding="utf-8", errors="replace") as handle:
             handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
             handle.flush()
             os.fsync(handle.fileno())

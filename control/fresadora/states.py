@@ -18,6 +18,7 @@ LISTO, ARMADO, CORTANDO, PAUSADO, FALLA = "LISTO", "ARMADO", "CORTANDO", "PAUSAD
 ARM_TIMEOUT_S = 60.0
 PANEL_TIMEOUT_S = 3.0
 END_WITHOUT_JOB_BIT_S = 5.0     # tiny jobs can finish between two polls
+RESUME_SETTLE_S = 2.0           # after a resume the paused bit may linger for a moment
 
 STATE_JOB = 0x01
 STATE_READY = 0x02
@@ -71,6 +72,7 @@ class Job:
         self._buttons: list[str] = []
         self._seen_job_bit = False
         self._sent_at: float | None = None
+        self._resumed_at: float | None = None
 
     # --- helpers ---------------------------------------------------------------
 
@@ -119,6 +121,7 @@ class Job:
         self.resuming = False
         self._seen_job_bit = False
         self._sent_at = None
+        self._resumed_at = None
         self._go(ARMADO)
         self.armado_id = uuid.uuid4().hex
         self.armed_at = now
@@ -132,8 +135,11 @@ class Job:
         del self._buttons[:-64]
         if self.state != ARMADO or not armado_id or armado_id != self.armado_id:
             return [self._event("boton_ignorado", estado=self.state)]
+        if now - self.armed_at >= ARM_TIMEOUT_S:
+            return [self._event("boton_ignorado", estado=self.state, motivo="armado_expirado")]
         if self.resuming:
             self.resuming = False
+            self._resumed_at = now
             self._go(CORTANDO)
             return [("machine_resume",), self._event("reanudado"), self._panel(),
                     ("state_changed",)]
@@ -147,7 +153,8 @@ class Job:
 
     def _pause(self, reason: str) -> list:
         self._go(PAUSADO, reason)
-        actions = [] if reason == "tapa" else [("machine_pause",)]   # the cover pauses the mill itself
+        # the cover pauses the mill itself; "maquina" = the mill already reports a pause
+        actions = [] if reason in ("tapa", "maquina") else [("machine_pause",)]
         severity = "info" if reason == "usuario" else "aviso"
         return actions + [self._event("pausado", severity, motivo=reason), self._panel("pausa"),
                           ("state_changed",)]
@@ -212,6 +219,11 @@ class Job:
                 return self._pause("tapa")
             if not cond.panel_online(now):
                 return self._pause("panel")
+            settled = self._resumed_at is None or now - self._resumed_at >= RESUME_SETTLE_S
+            if machine_state & STATE_PAUSED and machine_state & STATE_JOB and settled:
+                # e.g. the cover was opened and closed between two polls: the mill
+                # stays paused, and resuming takes the button like any other pause
+                return self._pause("maquina")
             if all_bytes_sent:
                 if self._sent_at is None:
                     self._sent_at = now

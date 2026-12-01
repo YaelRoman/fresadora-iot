@@ -93,10 +93,27 @@ class JournalTests(unittest.TestCase):
     def test_next_id_and_machine_events(self):
         self.assertEqual(self.journal.next_id(), 1)
         self.journal.append(None, contract.event_payload("rechazado", "aviso", {}, None))
-        self.assertEqual(self.journal.next_id(), 1)
+        self.assertEqual(self.journal.job_ids(), [])
         self.add(4, "armado")
         self.assertEqual(self.journal.next_id(), 5)
         self.assertEqual(self.journal.job_ids(), [4])
+
+    def test_ids_are_never_reused(self):
+        first = self.journal.next_id()
+        self.assertEqual(self.journal.next_id(), first + 1)      # reserved even if never written
+        self.add(first + 1, "armado")
+        for path in self.journal.dir.glob("*.jsonl"):
+            path.unlink()                                        # someone cleans the folder
+        self.assertEqual(Journal(self.journal.dir).next_id(), first + 2)
+
+    def test_machine_file_is_rotated(self):
+        import fresadora.journal as module
+        old, module.MAX_MACHINE_BYTES = module.MAX_MACHINE_BYTES, 500
+        self.addCleanup(setattr, module, "MAX_MACHINE_BYTES", old)
+        for _ in range(20):
+            self.journal.append(None, contract.event_payload("rechazado", "aviso", {}, None))
+        self.assertLess((self.journal.dir / "0.jsonl").stat().st_size, 1200)
+        self.assertTrue((self.journal.dir / "0.jsonl.1").exists())
 
     def test_truncated_line_is_skipped(self):
         self.add(1, "iniciado")

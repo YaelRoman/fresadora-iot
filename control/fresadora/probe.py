@@ -37,7 +37,7 @@ def find_surface(move_z: Callable[[int], None], z_now: Callable[[], int],
     if touching():
         move_z(start if start > z else z + back_off)
         raise ProbeError("la sonda sigue en contacto después de subir; revisa las pinzas")
-    floor = z - back_off - coarse
+    floor = z - back_off - fine      # the coarse pass touched here: never go deeper
     while not touching():
         if z - fine < floor:
             move_z(start)

@@ -32,6 +32,10 @@ log = logging.getLogger("fresadora")
 
 CHUNK = 4096
 REOPEN_S = 2.0
+RETRY_S = 1.0               # between attempts of a refused pause/cancel
+CANCEL_WAIT_JOB_S = 5.0     # how long a cancel waits for the job bit after bytes were sent
+CANCEL_WARN_S = 15.0
+MAX_PAYLOAD = 64 * 1024
 MAX_JOG_MM = 50.0
 SHA_LENGTH = 64
 
@@ -83,8 +87,14 @@ class ControlService:
         self.homing = False
         self.origin: tuple[int, ...] | None = None
         self.limits: tuple[tuple[int, ...], tuple[int, ...]] | None = None
-        self.release_pending = False     # a cancelled job still waits for 0x0271
-        self._orphan_handled = False
+        self.cancel_pending = False      # a cancel is in progress on the mill
+        self._cancel_since = 0.0
+        self._cancel_bytes = 0
+        self._cancel_seen_job = False
+        self._cancel_warned = False
+        self._orphan_reported = False
+        self._next_try = 0.0             # earliest time for the next pause/cancel attempt
+        self._failed_tries = 0
 
         self.panel_seen_at: float | None = None
         self.panel_cmd: tuple[str, str | None] = ("verde", None)   # last light, armado_id
@@ -156,20 +166,15 @@ class ControlService:
         if self.machine is None:
             self._try_open(now)
         self._read_status()
-        if self.machine is not None and self.homing and self.status:
-            if self.status.idle:
-                self._machine_ready()
-            elif self.status.has(srm20.STATE_JOB):
-                self._pause_orphan()
+        if (self.machine is not None and self.homing and self.status and self.status.idle
+                and not self.cancel_pending):
+            self._machine_ready()
         if self.job.state == CORTANDO:
             self.cut_seconds += elapsed
         self._drain_commands(now)
-        if self.machine is not None and self.status is not None:
-            self._release_cancelled()
-            actions = self.job.tick(self._conditions(), self.status.word0,
-                                    self.sending and self.offset >= len(self.data), now)
-            self._run(actions)
-            self._send_chunk()
+        self._tick(now)
+        self._supervise(now)
+        self._send_chunk()
         self._vibration_alert(now)
         if self.panel_resend:
             self.panel_resend = False
@@ -229,7 +234,7 @@ class ControlService:
     def _usb_lost(self, error: Exception) -> None:
         log.error("lost the mill: %s", error)
         self._close_device()
-        self.release_pending = False
+        self.cancel_pending = False
         self._next_open = self.clock() + REOPEN_S
         self._run(self.job.usb_lost())
 
@@ -250,8 +255,12 @@ class ControlService:
         """After talking to the mill: do not act on a status older than the command."""
         if self.machine is None:
             return
-        self.status = self.machine.status()
-        self.ext = self.machine.full_extended_status()
+        try:
+            self.status = self.machine.status()
+            self.ext = self.machine.full_extended_status()
+        except srm20.SRM20Error as error:
+            # a bad read says nothing about the command that came before it
+            log.warning("status refresh failed: %s", error)
 
     def _machine_ready(self) -> None:
         try:
@@ -264,7 +273,6 @@ class ControlService:
             log.warning("could not read origin/limits yet: %s", error)
             return
         self.homing = False
-        self._orphan_handled = False
         log.info("mill ready, origin %s", contract.mm(self.origin))
         self._run(self.job.usb_back())
         self._job_dirty = True
@@ -272,7 +280,8 @@ class ControlService:
     def _conditions(self) -> Conditions:
         status = self.status
         ready = (self.machine is not None and status is not None and not self.homing
-                 and status.idle and not self.release_pending)
+                 and status.idle and not status.waiting and not self.cancel_pending
+                 and not status.has(srm20.STATE_SPINDLE | srm20.STATE_SPINDLE_TURNING))
         return Conditions(
             machine_idle=bool(ready),
             cover_closed=status is not None and not status.has(srm20.STATE_COVER_OPEN),
@@ -295,7 +304,8 @@ class ControlService:
             self._refresh()
 
     def _send_chunk(self) -> None:
-        if not (self.sending and self.job.state == CORTANDO and self.offset < len(self.data)):
+        if not (self.sending and self.job.state == CORTANDO and self.offset < len(self.data)
+                and self.device is not None):
             return
         try:
             # 0 accepted = buffer full or the mill is paused: normal, try again next poll
@@ -309,55 +319,103 @@ class ControlService:
         return (self.status is not None and self.status.has(srm20.STATE_JOB)
                 and not self.job.active)
 
-    def _pause_orphan(self) -> None:
-        if self._orphan_handled or self.job.active or self.release_pending:
+    def _tick(self, now: float) -> None:
+        if self.machine is None or self.status is None:
             return
-        self._orphan_handled = True
+        self._run(self.job.tick(self._conditions(), self.status.word0,
+                                self.sending and self.offset >= len(self.data), now))
+
+    def _try(self, command: Callable[[], None], what: str, now: float) -> bool:
+        """Send a pause/cancel/release command; a refusal is retried a second later."""
         try:
-            if not self.status.has(srm20.STATE_PAUSED):
-                self.machine.pause()
-                self._refresh()
+            command()
         except srm20.SRM20Error as error:
-            log.warning("could not pause the orphan job: %s", error)
+            self._failed_tries += 1
+            self._next_try = now + RETRY_S
+            log.warning("%s not accepted (try %d): %s", what, self._failed_tries, error)
+            if self._failed_tries == 5:
+                self._event("error_maquina", "error", {
+                    "accion": what, "mensaje": "la fresadora no confirma la orden; se sigue "
+                    "intentando. Usa la tapa o los controles de la máquina."}, self.job.job_id)
+            self._refresh()
+            return False
+        self._refresh()
+        return True
+
+    def _supervise(self, now: float) -> None:
+        """Make the mill match what we believe, and keep trying until its status shows it.
+
+        A pause or cancel that the mill refused, or that was sent before the job
+        bit showed up, must not leave us saying "paused" while it cuts.
+        """
+        status = self.status
+        if self.machine is None or status is None:
+            return
+        try:
+            if self.cancel_pending:
+                self._cancel_step(now)
+                return
+            has_job = status.has(srm20.STATE_JOB)
+            orphan = has_job and not self.job.active
+            if not orphan:
+                self._orphan_reported = False
+            waiting_button = self.job.state == ARMADO and self.job.resuming
+            if not (has_job and (orphan or waiting_button or self.job.state == PAUSADO)):
+                return
+            if status.has(srm20.STATE_PAUSED):
+                self._failed_tries = 0
+                if orphan and not self._orphan_reported:
+                    self._orphan_reported = True
+                    self._job_dirty = True
+                    self._event("trabajo_huerfano", "aviso", {
+                        "mensaje": "la fresadora tenía un trabajo sin supervisión; se pausó"}, None)
+            elif now >= self._next_try:
+                self._try(self.machine.pause, "pausa", now)
         except OSError as error:
             self._usb_lost(error)
-            return
-        self._event("trabajo_huerfano", "aviso",
-                    {"mensaje": "la fresadora tenía un trabajo sin supervisión; se pausó"}, None)
 
-    def _cancel_machine(self) -> None:
-        """VPanel's cancel: pause, cancel, then 0x0271 once the mill shows "cancelled"."""
-        if self.machine is None:
-            return
-        status = self.machine.status()
-        if not status.has(srm20.STATE_JOB):
-            return
-        if not status.has(srm20.STATE_PAUSED):
-            self.machine.pause()
-        self.machine.command(srm20.CMD_CANCEL)
-        self.release_pending = True
-        self._refresh()
+    def _start_cancel(self) -> None:
+        self.cancel_pending = True
+        self._cancel_since = self.clock()
+        self._cancel_bytes = self.offset if self.sending else 0
+        self._cancel_seen_job = self.status is not None and self.status.has(srm20.STATE_JOB)
+        self._cancel_warned = False
+        self._next_try = 0.0
+        self._failed_tries = 0
+        self._job_dirty = True
 
-    def _release_cancelled(self) -> None:
-        if not self.release_pending:
-            return
+    def _cancel_step(self, now: float) -> None:
+        """VPanel's cancel: 0x0270, 0x0272, then 0x0271 once the mill shows "cancelled"."""
         status = self.status
         if not status.has(srm20.STATE_JOB):
-            self.release_pending = False
-        elif status.has(srm20.STATE_CANCELLED) and not status.has(srm20.STATE_COVER_OPEN):
-            try:
-                self.machine.resume()
-                self.release_pending = False
-                self._refresh()
-            except srm20.SRM20Error as error:
-                log.warning("mill not released yet: %s", error)
-            except OSError as error:
-                self._usb_lost(error)
+            # bytes were sent but the job bit has not shown up yet: wait for it rather than
+            # declare the mill free while it is about to move
+            waited = now - self._cancel_since >= CANCEL_WAIT_JOB_S
+            if self._cancel_bytes == 0 or self._cancel_seen_job or waited:
+                self.cancel_pending = False
+                self.panel_resend = True
+                self._job_dirty = True
+            return
+        self._cancel_seen_job = True
+        if now - self._cancel_since > CANCEL_WARN_S and not self._cancel_warned:
+            self._cancel_warned = True
+            self._event("error_maquina", "error", {
+                "accion": "cancelar", "mensaje": "la fresadora aún no confirma la cancelación"},
+                None)
+        if now < self._next_try:
+            return
+        if status.has(srm20.STATE_CANCELLED):
+            if not status.has(srm20.STATE_COVER_OPEN):      # refused while the cover is open
+                self._try(self.machine.resume, "liberar", now)
+            return
+        if not status.has(srm20.STATE_PAUSED) and not self._try(self.machine.pause, "pausa", now):
+            return
+        self._try(lambda: self.machine.command(srm20.CMD_CANCEL), "cancelar", now)
 
     # --- actions from the state machine ---------------------------------------------
 
     def _run(self, actions: list) -> None:
-        for action in actions:
+        for index, action in enumerate(actions):
             kind = action[0]
             try:
                 if kind == "start_sending":
@@ -367,14 +425,15 @@ class ControlService:
                     self.started_wall = time.time()
                     self.sending = True
                 elif kind == "machine_pause":
-                    if self.machine is not None and self.status and self.status.has(srm20.STATE_JOB):
-                        self.machine.pause()
-                        self._refresh()
+                    self._next_try = 0.0        # _supervise sends it and checks it took effect
+                    self._failed_tries = 0
                 elif kind == "machine_resume":
+                    if self.machine is None:
+                        raise srm20.SRM20Error("la fresadora no está conectada")
                     self.machine.resume()
                     self._refresh()
                 elif kind == "machine_cancel":
-                    self._cancel_machine()
+                    self._start_cancel()
                 elif kind == "panel":
                     self.panel_cmd = (action[1], action[3])
                     self._publish_panel(action[2])
@@ -384,14 +443,20 @@ class ControlService:
                     self._job_dirty = True
             except OSError as error:
                 self._usb_lost(error)
-                return
+                for rest in actions[index + 1:]:        # the record must still be complete
+                    if rest[0] == "event":
+                        self._event(*rest[1:])
+                self._job_dirty = True
+                break
             except srm20.SRM20Error as error:
                 log.warning("%s failed: %s", kind, error)
                 self._event("error_maquina", "error", {"accion": kind, "mensaje": str(error)},
                             self.job.job_id)
                 if kind == "machine_resume":
+                    # the mill is still paused: say so, and skip the "resumed" event and red light
                     cover = self.status is not None and self.status.has(srm20.STATE_COVER_OPEN)
                     self._run(self.job.resume_refused("tapa" if cover else "maquina"))
+                    break
         if not self.job.active and self.job.state != ARMADO:
             self.sending = False
             self.started_wall = None
@@ -425,6 +490,8 @@ class ControlService:
 
     def _publish_panel(self, buzzer: str | None = None) -> None:
         light, armado_id = self.panel_cmd
+        if self.cancel_pending and light == "verde":
+            light = "rojo"                  # not green until the mill has really stopped
         self.bus.publish(topic("panel/cmd"), contract.panel_cmd_payload(light, buzzer, armado_id),
                          qos=1)
 
@@ -455,7 +522,8 @@ class ControlService:
             "expira_en_s": (max(0, round(job.expires_at - now)) if job.state == ARMADO else None),
             "puede_reanudar": (job.state == PAUSADO and cond.cover_closed
                                and cond.panel_online(now)),
-            "maquina_ocupada_sin_trabajo": self._orphan() and not self.release_pending,
+            "maquina_ocupada_sin_trabajo": self._orphan() and not self.cancel_pending,
+            "cancelando": self.cancel_pending,
         }
         payload = contract.job_state_payload(job, extra)
         if payload != self._last_job or self._job_dirty:
@@ -500,6 +568,7 @@ class ControlService:
             if kind == "boton":
                 button_id = payload.get("id")
                 if isinstance(button_id, str) and button_id:
+                    self._tick(now)     # expiry and lost conditions come before the press
                     self._run(self.job.button(payload.get("armado_id"), button_id, now))
                 continue
             command_id = payload.get("id")
@@ -524,6 +593,13 @@ class ControlService:
                     pass
             except OSError as error:
                 self._usb_lost(error)
+            except Exception as error:      # one bad message must not cost a poll
+                log.exception("command %s failed", action)
+                try:
+                    self._reject(str(action)[:40].encode("ascii", "replace").decode(),
+                                 f"error interno: {type(error).__name__}", "error")
+                except Exception:
+                    log.exception("could not report the failure")
 
     def _reject(self, command: str, reason: str, severity: str = "aviso") -> None:
         self._event("rechazado", severity, {"comando": command, "motivo": reason},
@@ -534,7 +610,7 @@ class ControlService:
             raise Rejected(f"hay un trabajo en estado {self.job.state}")
         if self.machine is None or self.status is None:
             raise Rejected("la fresadora no está conectada")
-        if self.homing or not self.status.idle or self.release_pending:
+        if self.homing or not self.status.idle or self.status.waiting or self.cancel_pending:
             raise Rejected(f"la fresadora no está lista ({self.status.describe()})")
 
     # machine setup
@@ -590,6 +666,8 @@ class ControlService:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 raise Rejected(f"{name} debe ser un entero de {low} a {high} %")
+            if name == "avance" and value % 10:
+                raise Rejected("avance debe ir en pasos de 10 %")
             values[name] = value
         if not values:
             raise Rejected("override necesita avance o husillo")
@@ -684,9 +762,9 @@ class ControlService:
         self._run(self.job.resume(self._conditions(), now))
 
     def _cmd_trabajo_cancelar(self, payload: dict, now: float) -> None:
-        if self._orphan():
+        if self._orphan() and not self.cancel_pending:
             # a job left on the mill by a restart: clear it without a job of ours
-            self._cancel_machine()
+            self._start_cancel()
             self._event("maquina_liberada", "aviso", {}, None)
             return
         self._run(self.job.cancel())
@@ -733,9 +811,12 @@ class ControlService:
         except Exception as error:      # never let a bad upload kill the worker
             log.exception("validation failed")
             reply = {"ok": False, "motivo": f"error interno: {error}"}
-        reply.update({"v": contract.VERSION, "id": payload.get("id"), "accion": "validar",
-                      "nombre": payload.get("nombre"), "sha256": payload.get("sha256")})
-        self.bus.publish(topic("biblioteca/evento"), reply, qos=1)
+        try:
+            reply.update({"v": contract.VERSION, "id": payload.get("id"), "accion": "validar",
+                          "nombre": payload.get("nombre"), "sha256": payload.get("sha256")})
+            self.bus.publish(topic("biblioteca/evento"), reply, qos=1)
+        except Exception:
+            log.exception("could not publish the validation result")
 
     def validate(self, payload: dict) -> dict:
         """Check an uploaded file and, if it is valid, add it to the library."""
@@ -747,6 +828,9 @@ class ControlService:
         if not any(source.parent == folder for folder in allowed):
             return {"ok": False, "motivo": "ruta fuera de la carpeta de subidas"}
         try:
+            if source.stat().st_size > gcode.MAX_BYTES:
+                source.unlink(missing_ok=True)
+                return {"ok": False, "motivo": "archivo demasiado grande"}
             data = source.read_bytes()
         except OSError:
             return {"ok": False, "motivo": "no se pudo leer el archivo subido"}
@@ -817,12 +901,17 @@ class PahoBus:
 
     def _on_message(self, client, userdata, message):
         handler = self.handlers.get(message.topic)
-        if handler is None or message.retain and message.topic.endswith("/cmd"):
+        # Only the panel's status is meant to be retained; a retained heartbeat,
+        # button or command would be replayed at every reconnect.
+        if handler is None or (message.retain and not message.topic.endswith("/panel/estado")):
+            return
+        if len(message.payload) > MAX_PAYLOAD:
+            log.warning("ignored oversized message on %s", message.topic)
             return
         text = message.payload.decode("utf-8", "replace")
         try:
             payload = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             payload = text
         try:
             handler(message.topic, payload)
