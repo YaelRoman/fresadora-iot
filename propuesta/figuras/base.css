@@ -1,0 +1,9 @@
+@font-face{font-family:Cal;src:url(file:///mnt/c/Windows/Fonts/calibri.ttf)}
+@font-face{font-family:Cal;font-weight:700;src:url(file:///mnt/c/Windows/Fonts/calibrib.ttf)}
+@font-face{font-family:Cal;font-style:italic;src:url(file:///mnt/c/Windows/Fonts/calibrii.ttf)}
+:root{--ink:#17212b;--mut:#5a6672;--line:#d5dbe1;--soft:#f3f5f7;--navy:#1d3a5f;--cu:#b9651f;--cul:#fbeee2;--ok:#1f7a55;--okl:#e4f3ec;--amb:#a15c00;--ambl:#fff3d6}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#fff}
+body{font:10px/1.2 Cal,Calibri,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+#fig{display:inline-block;background:#fff}
+b{font-weight:700}

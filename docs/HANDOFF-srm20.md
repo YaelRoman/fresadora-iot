@@ -1,0 +1,124 @@
+# Handoff: Roland SRM-20 control layer for the IoT project
+
+Written 2026-11-30 for the agent planning the IoT project. Read this first,
+then `PROTOCOL.md` for byte-level detail.
+
+## Goal and current state
+
+The user wants to control and monitor a Roland SRM-20 desktop mill from their
+own software instead of Roland's VPanel. The USB protocol was reverse
+engineered (static analysis of `SRM20ControlAPI.dll` plus USBPcap captures of
+VPanel) and implemented in a small Python tool that **works on the real
+machine**. The IoT plan should build on it, not redo the protocol work.
+
+## Files (paths relative to the repo root; originally `srm20-control/`)
+
+| File | What it is |
+|---|---|
+| `control/srm20.py` | Tool and library: CLI + `Machine` class. Python 3.13 standard library only (ctypes). |
+| `control/test_srm20.py` | 28 unit tests with a simulator that replays real captured machine behaviour. |
+| `docs/PROTOCOL.md` | Full protocol: transfers, status bits, commands, events. |
+| `control/tools/usbdump.py`, `control/tools/actions.py` | Decoders for USBPcap `.pcapng` files (run in WSL `python3`). |
+| `jobs/air-test.nc`, `jobs/air-test-spindle.nc` | Safe test jobs: two 20 mm squares 10 mm above the work origin. |
+
+USB captures (VPanel doing each action) are in `captures/` (files `00`–`08`, `07c`).
+They are kept locally and not tracked in git.
+
+Run tests from `control/`: `py -m unittest test_srm20` (Windows Python is **not on PATH** as
+`python`; use `py` or `"$env:LOCALAPPDATA\Programs\Python\Python313\python.exe"`).
+
+## What the tool can do
+
+| CLI command | Verified on the machine? |
+|---|---|
+| `list`, `status` | yes |
+| `jog AXIS MM` (X/Y/Z, absolute move computed from current position) | yes |
+| `view`, `home xy`, `home z` | yes |
+| `spindle on [RPM]` / `spindle off` | yes |
+| `send FILE --execute` (NC/RML job through the Windows print queue) | yes |
+| `pause`, `resume`, `cancel` (while a job runs, from a second process) | yes |
+| `watch` (read-only state monitor, 5 Hz) | yes (cover open/close, power-off detected) |
+| `spindle-override [PCT]`, `feed-override [PCT]` | yes |
+| Cover-open detection | yes |
+| Refusing motion while homing / resume with cover open, "command refused" errors | unit-tested only |
+
+Library use (same process, Windows only):
+
+```python
+import srm20
+with srm20.UsbPrintDevice(srm20.find_srm20_path()) as dev:
+    m = srm20.Machine(dev)
+    m.identify()                      # always first (sets byte order)
+    st = m.status()                   # Status: word0 state bits, flags, .idle, .describe()
+    ext = m.full_extended_status()    # position (0.001 mm), feed, spindle, overrides
+    m.position(); m.limits()
+    cur, target = m.plan_jog("x", 1.0)    # refuses targets outside machine limits
+    m.move_absolute(target); m.wait_idle()
+    m.view(); m.move_to_origin(srm20.ORIGIN_XY)
+    m.spindle(7000); m.spindle(0); m.spindle_override(100); m.feed_override(100)
+    m.pause(); m.resume(); m.cancel()
+srm20.spool_file(path, "Roland SRM-20")   # job upload; separate from the USB handle
+```
+
+The CLI wraps these with confirmations and state checks (`require_idle`,
+cover checks) that a new interface should keep.
+
+## Facts the plan must respect
+
+1. **Windows host, wired USB.** The code must run on the Windows PC the mill
+   is plugged into. It uses Windows USB-printer IOCTLs and the print spooler.
+   Any remote/IoT access needs a service on that PC (e.g. HTTP/MQTT bridge).
+2. **Exclusive access.** Only one program can open the mill at a time. VPanel
+   must be closed. A long-running service should own the device and serialise
+   all commands; the CLI opens and closes it per command. Job upload goes
+   through the print queue; pause/resume/cancel worked from a second process
+   while the job ran. Whether the spooler can upload while a long-running
+   service holds the USB handle open is **untested**.
+3. **Reply reads need a buffer of at least 3 bytes** (Windows rejects 1).
+   `Machine.read()` handles this.
+4. **Status block lags one read.** Each `0x0100` read returns the snapshot
+   from the previous read. Use `full_extended_status()` or poll continuously
+   (VPanel polls every ~200 ms) and use the second reading onwards.
+5. **Units:** machine coordinates, int32, 0.001 mm. Travel X 0–203.2,
+   Y 0–152.4, Z −60.5–0 mm (Z 0 = top). The work origin (G54) is separate
+   (`0x3203` read, `0x3336` write) and survives power-off.
+6. **Key states** (`status().word0`): `0x82` idle; `0x980` homing after power-on
+   (positions invalid, origin reads zeros, ~8 s); `0x983`/`0x10903` job
+   running; `0x200a3` job paused by open cover; bit `0x20000` = cover open.
+   Flag `0x10` = machine refused the last command.
+7. **Cover:** opening it during a job pauses the job; resume is refused until
+   it is closed. Jogging still works with the cover open while idle.
+8. **Power off / unplug:** calls raise `OSError` (seen on the real PC:
+   `WinError 5` Access is denied). On power-on the mill gets a new USB path,
+   homes itself (~8 s) and ends at machine home X 0, Y 152.4, Z 0 (not where
+   it was). A service must reopen with `find_srm20_path()` and wait for `0x82`.
+9. **Overrides persist** after a job: feed override (10–200 %, `0x0258`) and
+   spindle override (16–100 %, `0x3006`) keep their last value (seen: feed
+   200 %, spindle 16 % at idle). Show them in the UI and reset to 100 before
+   jobs; `send` already warns when they are not 100.
+10. **Job end:** `0x983` → `0x83` → `0x82`. There is no progress counter from the
+   machine; progress would have to be estimated (e.g. bytes sent / position vs
+   the G-code path).
+
+## Safety rules (keep these in any remote interface)
+
+- Only send commands listed as confirmed in `PROTOCOL.md`. Unknown commands
+  (e.g. `0x0281`) can overwrite calibration or move axes without checks.
+- Keep the limit check, idle check and an explicit confirmation for motion,
+  spindle start and job start. A remote UI should never start motion from a
+  single unauthenticated request.
+- The program cannot stop the machine if it crashes; Ctrl+C stops only the
+  program. Keep the machine's physical controls reachable and do not rely on
+  the network path for emergency stop.
+- Real jobs (e.g. user's `.nc` files) contain `M03`/`M05` and cut at the work
+  origin; `G54 Z0` = copper surface. Test new flows with the air-test files.
+
+## Not implemented / unknown
+
+- `0x025A` (sibling of the feed override in the DLL) never seen; don't send it.
+- **Set origin** (`0x3336`) decoded but not in the tool.
+- **Continuous (hold-to-move) jog:** VPanel resends a 5 mm move every ~110 ms;
+  not implemented.
+- `0x0260` (sent before move-to-origin XY) and `0x0FFF` meanings unknown.
+- Other machine errors besides "command refused" have never been observed.
+- The code is a single module, not packaged; no service, API, auth or UI yet.

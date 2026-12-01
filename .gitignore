@@ -1,0 +1,35 @@
+# Not tracked: third-party team material and Roland documents
+reference/
+# USBPcap records every device on the hub (can include keyboard traffic)
+captures/
+*.pcap
+*.pcapng
+
+# Secrets
+.env
+*.env
+secrets.py
+!secrets.example.py
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# KiCad
+*-backups/
+*.kicad_prl
+fp-info-cache
+_autosave-*
+\#auto_saved_files#
+
+# Office / OS
+~$*
+.~lock.*
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Third-party product photos used in the proposal figures
+propuesta/figuras/img/

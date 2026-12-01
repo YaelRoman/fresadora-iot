@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><style>
+#fig{width:730px;display:grid;grid-template-columns:76px 68px 12px 112px 12px 122px 12px 58px 1fr;align-items:center;row-gap:4px}
+.h{font-size:8.5px;font-weight:700;color:var(--mut);text-align:center}
+.n{font-size:10px;font-weight:700;line-height:1.05;padding:0 4px;align-self:stretch;display:flex;align-items:center;border-radius:4px 0 0 4px}
+.c{height:37px;border:1px solid var(--line);border-radius:5px;display:flex;gap:4px;align-items:center;justify-content:center;font-size:9px;line-height:1.05;text-align:center;padding:2px 4px;background:#fff}
+.c img{height:22px;width:24px;object-fit:contain}.c b{font-size:9.5px;display:block}.c span{color:var(--mut);font-size:8.5px}
+.x{border-color:#c93a2e;background:#fdf0ee}.x b{text-decoration:line-through;color:#a8322a}.x span{color:#a8322a;font-weight:700}
+.k{border-color:var(--cu);background:var(--cul)}.g{border-color:var(--ok);background:var(--okl)}
+.a{text-align:center;color:var(--mut);font-size:11px}.m img{height:33px;width:46px}
+.r{font-size:9px;line-height:1.12;padding-left:8px}.r b{font-size:9.5px}
+.pc{width:24px;height:18px;border:2px solid #333;border-bottom-width:4px;border-radius:2px;background:#2d6fb5;flex:none}
+</style><div id=fig>
+<i></i><div class=h>Diseño</div><i></i><div class=h>Pasar a G-code</div><i></i><div class=h>Control</div><i></i><div class=h>Máquina</div><div class=h style="text-align:left;padding-left:8px">Lo que hace el operador</div>
+<div class=n style="background:#fdf0ee;color:#a8322a">Ruta original</div><div class=c><img src=img/kicad.svg><b>KiCad</b></div><div class=a>→</div><div class="c x"><div><b>FlatCAM</b><span>Descontinuado</span></div></div><div class=a>→</div><div class=c><div class=pc></div><div><b>PC + VPanel</b><span>Windows, USB</span></div></div><div class=a>→</div><div class="c m"><img src=img/srm.jpg></div><div class=r>Instala, configura y <b>corrige el G-code</b></div>
+<div class=n style="background:var(--cul);color:#7c410f">Proceso actual</div><div class=c><img src=img/kicad.svg><b>KiCad</b></div><div class=a>→</div><div class="c k"><div><b>Generador directo</b><span>Valida y simula</span></div></div><div class=a>→</div><div class=c><div class=pc></div><div><b>PC + VPanel</b><span>Windows, USB</span></div></div><div class=a>→</div><div class="c m"><img src=img/srm.jpg></div><div class=r><b>7 archivos, 4 herramientas, 4 alturas</b> a mano, sin registro</div>
+<div class=n style="background:var(--okl);color:#17603f">Con IoT</div><div class=c><img src=img/kicad.svg><b>KiCad</b></div><div class=a>→</div><div class="c g"><img src=img/pi.jpg style="border-radius:3px;object-fit:cover"><div><b>Generador en Pi</b><span>Guarda el trabajo</span></div></div><div class=a>→</div><div class="c g"><img src=img/mqtt.svg><div><b>Celular + MQTT</b><span>Wi-Fi local</span></div></div><div class=a>→</div><div class="c m g"><img src=img/srm.jpg></div><div class=r><b>1 trabajo guiado,</b> altura con sonda e historial</div>
+</div>

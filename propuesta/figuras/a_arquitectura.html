@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><style>
+#fig{width:730px;height:226px;position:relative}
+.abs,.box,svg{position:absolute}
+.box{border:1px solid var(--line);border-radius:6px;background:#fff}
+h5{font-size:10.5px;color:var(--navy)}
+.s{font-size:8.5px;color:var(--mut)}
+.phone{left:12px;top:0;width:66px;height:124px;border:2px solid #27313c;border-radius:10px;padding:4px;background:#fff}
+.phone b{font-size:7.5px;display:block}.phone img{width:100%;height:38px;object-fit:contain;margin:2px 0}
+.phone .pb{height:4px;background:#e7ebef;border-radius:2px;margin:2px 0}.phone .pb i{display:block;height:100%;width:45%;background:var(--cu)}
+.phone .bt{background:var(--navy);color:#fff;font-size:6.5px;text-align:center;border-radius:3px;padding:2px;margin-top:3px}
+.pi{left:160px;top:0;width:224px;height:226px;border:1.5px solid var(--navy);background:#f3f6fa}
+.svc{display:flex;align-items:center;gap:6px;height:33px;background:#fff;border:1px solid var(--line);border-radius:5px;padding:0 6px;margin-bottom:4px}
+.svc img{width:19px;height:19px}.svc b{display:block;font-size:10px}.svc span{font-size:8.5px;color:var(--mut)}
+.t{text-align:center;font-size:8.5px;line-height:1.05}.t img,.t .ic{display:block;width:40px;height:30px;object-fit:contain;margin:0 auto 2px}
+.lb{position:absolute;font-size:8.5px;font-weight:700;color:var(--navy);background:#fff;padding:0 2px;text-align:center;line-height:1.05}
+</style><div id=fig>
+<svg width=730 height=226 style="left:0;top:0"><defs><marker id=a markerWidth=7 markerHeight=7 refX=6 refY=3 orient=auto-start-reverse><path d="M0 0L6 3L0 6z" fill="#1d3a5f"/></marker></defs>
+<g stroke="#1d3a5f" stroke-width=1.3 fill=none><path d="M80 62H158" marker-start="url(#a)" marker-end="url(#a)"/><path d="M84 180H158" marker-end="url(#a)"/><path d="M386 58H444" marker-start="url(#a)" marker-end="url(#a)"/><path d="M386 174H444" marker-end="url(#a)"/><path stroke-dasharray="3 3" d="M590 116V128" marker-end="url(#a)"/></g></svg>
+<div class=abs style="left:0;top:-1px;width:0"></div>
+<div class="abs phone"><b>Fresadora</b><img src=img/p3.png style="display:none"><img src=img/placa.jpg><b>En curso</b><div class=pb><i></i></div><span style="font-size:6.5px;color:#1f7a55;font-weight:700">Tapa cerrada</span><div class=bt>Pausar</div></div>
+<div class=abs style="left:0;top:127px;width:90px;text-align:center"><b style="font-size:10px">Celular o laptop</b></div>
+<div class=box style="left:0;top:150px;width:84px;height:62px;text-align:center;padding-top:5px"><img src=img/kicad.svg style="width:24px;height:24px"><br><b>KiCad</b><div class=s>Diseño</div></div>
+<div class=lb style="left:96px;top:42px;width:50px">Wi-Fi</div><div class=lb style="left:95px;top:160px;width:52px">Sube diseño</div>
+<div class="box pi"><div style="padding:5px 7px 3px"><h5>Raspberry Pi 5 · pasarela que decide</h5></div>
+<div style="display:flex;gap:7px;padding:0 7px;align-items:center"><img src=img/pi.jpg style="width:88px;height:133px;object-fit:cover;border-radius:4px">
+<div style="flex:1"><div class=svc><img src=img/nodered.svg><div><b>Node-RED</b><span>Reglas y dashboard</span></div></div>
+<div class=svc><img src=img/eclipsemosquitto.svg><div><b>Mosquitto</b><span>Broker MQTT</span></div></div>
+<div class=svc><img src=img/mariadb.svg><div><b>MariaDB</b><span>Trabajos e historial</span></div></div>
+<div class=svc><img src=img/kicad.svg style="filter:grayscale(1)"><div><b>Servicio CAM</b><span>KiCad a G-code</span></div></div>
+<div class=svc style="margin:0"><div style="width:19px;height:19px;border-radius:4px;background:var(--cu);color:#fff;font:700 9px/19px Cal;text-align:center">USB</div><div><b>Control de corte</b><span>Envía a la SRM-20</span></div></div></div></div></div>
+<div class=lb style="left:393px;top:26px;width:46px"><img src=img/mqtt.svg style="width:24px;height:12px;display:block;margin:0 auto 1px">MQTT</div><div class=lb style="left:388px;top:65px;width:54px;font-weight:400;color:var(--mut)">órdenes y estado</div>
+<div class=lb style="left:398px;top:162px;width:34px">USB</div>
+<div class=box style="left:446px;top:0;width:284px;height:115px;padding:5px 7px"><h5>Nodo ESP32 · mide y obedece</h5><div style="display:flex;gap:7px;margin-top:4px"><img src=img/esp.jpg style="width:88px;height:82px;object-fit:cover;border-radius:4px">
+<div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:4px 2px">
+<div class=t><img src=img/reed.jpg>Tapa</div><div class=t><img src=img/mpu.jpg>Vibración</div><div class=t><div class=ic><svg style="position:static" width=40 height=30><path d="M20 2V17" stroke="#777" stroke-width=4 /><path d="M18 17h4l-2 6z" fill="#444"/><rect x=5 y=23 width=30 height=4 fill="#b9651f"/></svg></div>Sonda Z0</div>
+<div class=t><div class=ic><svg style="position:static" width=40 height=30><circle cx=20 cy=15 r=12 fill="#333"/><circle cx=20 cy=15 r=8.5 fill="#c93a2e"/></svg></div>Inicio</div><div class=t><img src=img/stack.jpg>Semáforo</div><div class=t><div class=ic><svg style="position:static" width=40 height=30 viewBox="0 0 30 30"><circle cx=15 cy=15 r=13 fill=none stroke="#555" stroke-width=2 /><g fill="#1d3a5f"><ellipse cx=15 cy=8 rx=3.5 ry=6 /><ellipse cx=15 cy=22 rx=3.5 ry=6 /><ellipse cx=8 cy=15 rx=6 ry=3.5 /><ellipse cx=22 cy=15 rx=6 ry=3.5 /></g></svg></div>Extracción</div></div></div></div>
+<div class=box style="left:446px;top:130px;width:284px;height:96px;padding:4px 7px;display:flex;gap:10px;align-items:center"><img src=img/srm.jpg style="height:86px;width:86px;object-fit:contain"><div><h5>Roland SRM-20</h5><div class=s style="font-size:9.5px;margin-top:2px">Fresadora de escritorio: corta pistas, barrenos y contorno de la PCB</div></div></div>
+</div>
