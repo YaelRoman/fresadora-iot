@@ -34,7 +34,7 @@ G90
 G54
 G0 Z10
 G0 X0 Y0
-G1 X10 Y0 F200
+G1 X10 Y0 F150
 G1 X10 Y10
 G1 X0 Y10
 G1 X0 Y0
@@ -188,7 +188,7 @@ def main() -> int:
         reply = ui.wait("biblioteca/evento", lambda p: p.get("sha256") == sha, 15, mark)
         if expect_ok:
             check(bool(reply and reply.get("ok")), "valid file accepted", str(reply))
-            check(bool(reply) and 20 <= reply.get("segundos_estimados", 0) <= 30, "time estimate about 24 s", str(reply))
+            check(bool(reply) and 28 <= reply.get("segundos_estimados", 0) <= 38, "time estimate about 32 s", str(reply))
         else:
             check(bool(reply) and reply.get("ok") is False
                   and reply.get("motivo") == "código no permitido: S7000", "S7000 rejected with reason", str(reply))
@@ -238,6 +238,18 @@ def main() -> int:
     check(job_state("ARMADO", 5, mark) is not None, "resume arms again")
     press(mark)
     check(job_state("CORTANDO", 5, mark) is not None, "button resumes")
+    time.sleep(1)
+    mark = ui.mark()
+    cmd("trabajo", "pausar")
+    paused = ui.wait("trabajo/estado", lambda p: p.get("estado") == "PAUSADO", 5, mark)
+    check(bool(paused) and paused.get("motivo") == "usuario", "pause from the dashboard", str(paused))
+    check(ui.wait("maquina/estado", lambda p: p.get("palabra", 0) & 0x20, 5, mark) is not None,
+          "the mill reports the pause")
+    mark = ui.mark()
+    cmd("trabajo", "reanudar")
+    job_state("ARMADO", 5, mark)
+    press(mark)
+    check(job_state("CORTANDO", 5, mark) is not None, "button resumes after a dashboard pause")
     if real_panel:
         print("  skip  panel loss (real ESP32: unplug it by hand to test)")
     else:
@@ -253,7 +265,7 @@ def main() -> int:
     if (ui.last("trabajo/estado") or {}).get("estado") != "PAUSADO":
         mark = ui.mark()
         cmd("trabajo", "pausar")
-        check(job_state("PAUSADO", 5, mark) is not None, "pause from the dashboard")
+        job_state("PAUSADO", 5, mark)
     mark = ui.mark()
     cmd("trabajo", "cancelar")
     check(event("cancelado", 8, mark) is not None, "cancel")
