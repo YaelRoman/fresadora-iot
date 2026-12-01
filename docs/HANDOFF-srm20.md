@@ -16,7 +16,7 @@ machine**. The IoT plan should build on it, not redo the protocol work.
 | File | What it is |
 |---|---|
 | `control/srm20.py` | Tool and library: CLI + `Machine` class. Python 3.13 standard library only (ctypes). |
-| `control/test_srm20.py` | 28 unit tests with a simulator that replays real captured machine behaviour. |
+| `control/test_srm20.py` | 41 unit tests with a simulator that replays real captured machine behaviour. |
 | `docs/PROTOCOL.md` | Full protocol: transfers, status bits, commands, events. |
 | `control/tools/usbdump.py`, `control/tools/actions.py` | Decoders for USBPcap `.pcapng` files (run in WSL `python3`). |
 | `jobs/air-test.nc`, `jobs/air-test-spindle.nc` | Safe test jobs: two 20 mm squares 10 mm above the work origin. |
@@ -65,7 +65,7 @@ cover checks) that a new interface should keep.
 
 ## Facts the plan must respect
 
-1. **Windows host, wired USB.** The code must run on the Windows PC the mill
+1. **Windows host, wired USB (for the original CLI; superseded on the Pi by `control/usb_linux.py`, see "Linux / Pi results").** The code must run on the Windows PC the mill
    is plugged into. It uses Windows USB-printer IOCTLs and the print spooler.
    Any remote/IoT access needs a service on that PC (e.g. HTTP/MQTT bridge).
 2. **Exclusive access.** Only one program can open the mill at a time. VPanel
@@ -116,7 +116,7 @@ cover checks) that a new interface should keep.
 ## Not implemented / unknown
 
 - `0x025A` (sibling of the feed override in the DLL) never seen; don't send it.
-- **Set origin** (`0x3336`) decoded but not in the tool.
+- **Set origin** (`0x3336`): now in the library and CLI (`origin xy|z`), unit-tested, not yet sent to the real mill.
 - **Continuous (hold-to-move) jog:** VPanel resends a 5 mm move every ~110 ms;
   not implemented.
 - `0x0260` (sent before move-to-origin XY) and `0x0FFF` meanings unknown.
@@ -188,7 +188,7 @@ Extra observations asked for by the code review (5 minutes, during `air`):
 - `fresadora-control --sim` runs as a systemd service; `control/tools/e2e_check.py` passes
   (upload/validate, arm, button, progress, cover pause, resume with button, cancel, jog,
   USB loss and recovery, journal replay, ACL blocking a forged button).
-- 145 unit/integration tests in `control/`.
+- 168 unit/integration tests in `control/`, 69 host tests in `esp32/`.
 
 ### Assumptions built into the service that the spike must confirm
 

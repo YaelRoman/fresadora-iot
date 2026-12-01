@@ -13,13 +13,13 @@ La red no es un paro de emergencia: la tapa y los controles de la fresadora son 
 | 0.2 | `/etc/fresadora/control.env` con `FRESADORA_ARGS=` vacío; `sudo systemctl restart fresadora-control` | `journalctl -u fresadora-control` muestra `mill opened` y `mill ready` | | |
 | 0.3 | Panel ESP32 encendido | LED verde; en el tablero "Panel en línea" | | |
 | 0.35 | En la Pi: `sudo python3 /opt/fresadora/tools/doctor.py` | "Todo listo"; sin la línea de modo SIMULADOR | | |
-| 0.4 | Teléfono en la red `IoT-08`, abrir `http://192.168.100.113:1880/dashboard` e iniciar sesión | Página Trabajo en LISTO; Máquina sin la marca SIMULADOR | | |
+| 0.4 | Teléfono en la red `IoT-08`, abrir `http://192.168.100.113:1880/dashboard/fresadora-trabajo` e iniciar sesión | Página Trabajo en LISTO; Máquina sin la marca SIMULADOR | | |
 
 ## Guion
 
 | # | Paso | Esperado | 1ª | 2ª |
 |---|---|---|---|---|
-| 1 | Biblioteca: subir `air-test.nc` | Aparece con vista previa y ~35 s | | |
+| 1 | Biblioteca: subir `air-test.nc` | Aparece con vista previa y ~32 s | | |
 | 2 | Subir un archivo con una línea `S7000` | Rechazado: `código no permitido: S7000` | | |
 | 3 | Máquina: jog X +1 mm | Pide confirmación; la fresadora se mueve 1 mm | | |
 | 4 | Llevar la herramienta al punto de inicio, "Fijar origen XY" y "Fijar origen Z" | El origen mostrado cambia; evento `origen_fijado` | | |
