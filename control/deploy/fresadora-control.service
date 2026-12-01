@@ -1,0 +1,27 @@
+[Unit]
+Description=Fresadora IoT: control del Roland SRM-20 (unico dueno del USB)
+After=network.target mosquitto.service
+Wants=mosquitto.service
+
+[Service]
+Type=simple
+User=fresadora
+Group=fresadora
+SupplementaryGroups=fresadora gpio
+WorkingDirectory=/var/lib/fresadora
+Environment=PYTHONPATH=/opt/fresadora
+Environment=PYTHONUNBUFFERED=1
+Environment=MPLCONFIGDIR=/var/lib/fresadora/.matplotlib
+EnvironmentFile=/etc/fresadora/control.env
+# FRESADORA_ARGS=--sim in control.env runs the simulator instead of the mill
+ExecStart=/usr/bin/python3 -m fresadora.service $FRESADORA_ARGS
+Restart=on-failure
+RestartSec=3
+UMask=0002
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
