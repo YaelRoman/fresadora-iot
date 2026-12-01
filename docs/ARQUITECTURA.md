@@ -31,6 +31,21 @@ Decisiones del 30 de noviembre de 2026, con la demostración en vivo dos días d
 
 Las secciones siguientes conservan la arquitectura completa. Donde contradicen esta tabla, manda esta tabla.
 
+### Estado de implementación al 1 de diciembre de 2026
+
+| Pieza | Estado | Evidencia |
+|---|---|---|
+| Servicio `fresadora-control` (Pi, systemd) | Funciona contra el simulador [C]; en la fresadora real desde la Pi, pendiente [V] | 168 pruebas en `control/`; `control/tools/e2e_check.py` sobre el broker real |
+| Broker con un usuario por cliente y ACL | Instalado [C] | El usuario del tablero no puede publicar el botón (`db/README.md`) |
+| Tablas `fr_*` en MariaDB | Creadas [C] | `db/schema.sql` |
+| Panel ESP32 (MicroPython) | Firmware en la placa: latido, última voluntad y reconexión probados [C]; LED, zumbador, botón y MPU-6050 sin cablear [V] | `esp32/README.md`, `esp32/PRUEBA-EN-BANCO.md` |
+| Tablero Node-RED | En construcción | `node-red/README.md` |
+| Sonda Z0 | Código y pruebas listos; falta la prueba en banco [V] | `control/fresadora/probe.py` |
+| Placa del panel | Diseño paramétrico y G-code generados; falta medir la placa ESP32 y fresar [V] | `pcb/README.md`, `jobs/panel/` |
+
+Lo que sólo se puede confirmar en la máquina está en `HANDOFF-srm20.md` ("Linux / Pi results") y
+la lista de ensayo en `demo-checklist.md`.
+
 ## 1. Resumen
 
 El sistema convierte una Roland SRM-20 de escritorio en un equipo conectado, con una experiencia parecida a la de una impresora Bambu. La persona sube un diseño de KiCad, lo revisa desde el celular, prepara la máquina con ayuda guiada y sigue el trabajo por Wi-Fi. Todo corre en la red local, sin nube.
