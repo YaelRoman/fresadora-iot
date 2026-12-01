@@ -1,0 +1,27 @@
+(version 1)
+
+# Fresadora SRM-20, una sola capa de cobre (B.Cu), barrenos sin metalizar.
+# Reglas de la tarea 13 del plan. Generado por gen_panel.py.
+
+(rule "Una capa: nada de cobre en F.Cu"
+	(layer "F.Cu")
+	(constraint disallow track zone))
+
+(rule "Sin vias (no hay metalizado)"
+	(constraint disallow via))
+
+(rule "Ancho minimo de pista"
+	(constraint track_width (min 0.5mm)))
+
+(rule "Pistas de alimentacion"
+	(condition "A.NetClass == 'Power'")
+	(constraint track_width (min 0.8mm)))
+
+(rule "Separacion minima"
+	(constraint clearance (min 0.4mm)))
+
+(rule "Anillo minimo (soldadura a mano, sin metalizar)"
+	(constraint annular_width (min 0.4mm)))
+
+(rule "Separacion al borde"
+	(constraint edge_clearance (min 0.5mm)))
