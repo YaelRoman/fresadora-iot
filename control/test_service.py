@@ -400,10 +400,15 @@ class StubbornMillTests(ServiceCase):
         self.assertTrue(self.bus.last("trabajo/estado")["cancelando"])
         self.assertFalse(self.bus.last("trabajo/estado")["condiciones"]["maquina_lista"])
         self.assertNotEqual(self.bus.last("panel/cmd")["luz"], "verde")
+        self.assertFalse(self.bus.last("maquina/estado")["lista"])   # not free until it stopped
+        self.cmd("maquina", "jog", eje="x", mm=1)
+        self.run_steps(1)
+        self.assertIn("cancelando", self.bus.events("rechazado")[-1]["detalle"]["motivo"])
         self.run_steps(20)
         self.assertEqual(self.sim.state, 0x82)
         self.assertIn(0x0272, [c for c, _ in self.sim.sets])
         self.assertFalse(self.bus.last("trabajo/estado")["cancelando"])
+        self.assertTrue(self.bus.last("maquina/estado")["lista"])
         self.assertEqual(self.bus.last("panel/cmd")["luz"], "verde")
 
     def test_cancel_before_the_job_bit_shows_still_cancels(self):

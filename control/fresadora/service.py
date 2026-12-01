@@ -503,6 +503,8 @@ class ControlService:
         else:
             machine = contract.machine_state_payload(self.status, self.ext, self.origin, self.limits)
             machine["sonda"] = self.probe is not None
+            # "lista" = free for a jog or an arming, not just the mill's idle bits
+            machine["lista"] = self._conditions().machine_idle
         if self.simulated:
             machine["simulador"] = True
         if machine != self._last_machine:
@@ -610,6 +612,8 @@ class ControlService:
             raise Rejected(f"hay un trabajo en estado {self.job.state}")
         if self.machine is None or self.status is None:
             raise Rejected("la fresadora no está conectada")
+        if self.cancel_pending:
+            raise Rejected("se está cancelando un trabajo; espera a que la fresadora se detenga")
         if self.homing or not self.status.idle or self.status.waiting or self.cancel_pending:
             raise Rejected(f"la fresadora no está lista ({self.status.describe()})")
 
