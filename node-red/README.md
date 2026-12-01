@@ -73,23 +73,37 @@ Al consultar a mano: `CONVERT_TZ(creado, '+00:00', '-06:00')`.
 
 ## El tablero
 
+Entrada directa desde la red Wi-Fi de la Raspberry: **<http://192.168.100.113:1880/dashboard/fresadora-trabajo>**
+(pide el usuario y la contraseña del tablero).
+
 Páginas nuevas en el `ui-base` existente (las de las prácticas siguen igual y no muestran nada de la fresadora):
-`/dashboard/fresadora-biblioteca`, `-maquina`, `-trabajo`, `-historial`. En ellas hay una barra de navegación
-fija abajo y el estado del trabajo (y la etiqueta SIMULADOR) en la barra superior.
+`/dashboard/fresadora-biblioteca`, `-maquina`, `-trabajo`, `-historial`. Quien entra por `/dashboard` cae en la
+página «Aula» de la Práctica 3; las cuatro páginas aparecen en el menú lateral (☰) como «Fresadora · …». Dentro de
+ellas hay una barra de navegación fija abajo y el estado del trabajo (y la etiqueta SIMULADOR) en la barra superior.
 
 - **Biblioteca:** subir `.nc`, lista con vista previa, tiempo estimado, medidas y fecha; «Armar» (muestra el
   origen actual y lleva a Trabajo) y borrar con confirmación.
 - **Máquina:** estado, posición de trabajo y de máquina, origen, porcentajes; movimiento manual con paso de
   0.1/1/10 mm; fijar origen XY/Z, ir a origen XY/Z, vista y, si `maquina/estado.sonda` es verdadero, sondear Z0.
-  **Todo movimiento pide confirmación** con eje, distancia y dirección; los controles se deshabilitan, con la
-  razón a la vista, si la fresadora no está lista o hay un trabajo.
+  **Todo movimiento pide confirmación** con eje, distancia y dirección; todo lo que baja Z (Z−, ir a origen Z,
+  sonda) lo dice con «ABAJO, hacia el material» y botón ámbar. Los controles se deshabilitan, con la razón a la
+  vista, si la fresadora no está lista (`maquina/estado.lista`), hay un trabajo o se está cancelando uno.
 - **Trabajo:** estado en grande con explicación (y cuenta regresiva al armar), archivo y avance aproximado,
   pausar / reanudar / cancelar, avance % (10–150, hasta 200 con confirmación) y husillo % (16–100) que se envían
   al soltar el control, condiciones para armar, luz del panel, vibración de los últimos 2 minutos y «Liberar
-  máquina» cuando la fresadora quedó con un trabajo sin supervisión.
+  máquina» cuando la fresadora quedó con un trabajo sin supervisión. Mientras `trabajo/estado.cancelando` es
+  verdadero el estado dice CANCELANDO y qué hacer si la máquina no se detiene.
 - **Historial:** trabajos con estado, hora, duración y motivo; cada uno se abre para ver sus eventos en español.
-- **En todas:** avisos para eventos `aviso`/`error` y comandos rechazados, y una banda cuando no hay conexión
-  con el servidor, con el broker o con `servicio/control` (el estado mostrado se marca como «último conocido»).
+  Los armados que nunca iniciaron (expiraron o se desarmaron) quedan ocultos hasta marcar «Mostrar intentos sin
+  iniciar».
+- **En todas:** avisos para eventos `aviso`/`error`, comandos rechazados y confirmaciones (origen fijado, Z0
+  medido, trabajo terminado, fresadora reconectada); `boton_ignorado` solo va al historial. Una banda avisa
+  cuando no hay conexión con el servidor, con el broker o con `servicio/control` (el estado mostrado se marca
+  como «último conocido»).
+- **Textos:** los códigos de `motivo` y los tipos de evento se traducen en `src/ui/comun.js` (`MOTIVOS`,
+  `evento()`). Los mensajes en inglés de la librería `srm20` que se reconocen (`INGLES`: fuera de recorrido,
+  orden rechazada, tapa abierta, tiempo agotado…) se muestran con una frase en español y el texto original
+  debajo como «Detalle técnico».
 
 Cómo se mantiene el estado con varios teléfonos: Dashboard 2.0 guarda solo el último mensaje de cada widget, así
 que un tablero que acaba de cargar pide la foto completa por HTTP y después aplica los mensajes en vivo con
@@ -137,7 +151,9 @@ también protege los tableros de las prácticas. `adminAuth` (el editor) no camb
 El socket del Dashboard 2.0 (`/dashboard/socket.io`) **no** pasa por `httpNodeAuth`, así que sin más cualquiera
 en la red podría mandar acciones al tablero sin iniciar sesión. Por eso el mismo bloque define
 `dashboard.ioMiddleware`: al entrar con contraseña el navegador recibe una cookie firmada (`fr_sesion`,
-`HttpOnly`, 30 días) y el socket solo acepta conexiones con esa cookie o con la cabecera `Authorization`.
+`HttpOnly`, `SameSite=Strict`, 30 días) y el socket solo acepta conexiones con esa cookie o con la cabecera
+`Authorization`. La misma cookie vale como sesión para las peticiones HTTP siguientes, así el navegador no
+repite el reto 401 en cada ruta ni envía dos veces una subida.
 
 Para cambiar la contraseña: edita `/etc/fresadora/credenciales.env` y vuelve a correr `./deploy.sh`.
 
@@ -175,8 +191,12 @@ Guion a mano: subir `jobs/air-test.nc` (aparece con vista previa y ~32 s) → su
 cerrar, Reanudar, botón → Cancelar → Historial.
 
 `tools/prueba_tablero.mjs` hace ese recorrido completo con dos navegadores a la vez (teléfono y escritorio),
-toma capturas y revisa la consola; su encabezado dice cómo correrlo. Se niega a continuar si el servicio no es
-el simulador.
+toma capturas y revisa la consola; su encabezado dice cómo correrlo (`NAVEGADOR=firefox`, `TEL=360x640` y
+`PC=1280x720` cambian navegador y tamaños). Se niega a continuar si el servicio no es el simulador.
+
+Sonda en el simulador: `sim/cmd {"accion":"superficie","z_mm":-22}` pone una superficie falsa en Z −22 mm de
+máquina; baja la herramienta a unos −20.5 mm y usa «Sondear Z0». Reiniciar `fresadora-control` devuelve el origen
+del simulador a su valor inicial.
 
 ## Limitaciones conocidas
 
@@ -185,8 +205,10 @@ el simulador.
 - La lista de la biblioteca sale de `fr_archivo`. Un archivo que se valide mientras Node-RED está apagado (solo
   posible con otra herramienta, como `e2e_check.py`) no aparece hasta volver a subirlo.
 - Al borrar un archivo, sus trabajos conservan el nombre (se toma del evento `armado`) pero pierden `archivo_id`.
-- Los textos que vienen de `fresadora-control` se muestran tal cual; los errores de la librería `srm20`
-  (por ejemplo un movimiento fuera de recorrido que el tablero no haya bloqueado antes) llegan en inglés.
+- Los textos que vienen de `fresadora-control` se muestran tal cual; un error de la librería `srm20` que no
+  esté en la lista de patrones reconocidos se ve en inglés.
+- La vista previa se guarda 5 minutos en la caché del navegador: tras volver a subir un archivo puede tardar ese
+  tiempo en verse la imagen nueva.
 - El avance es una estimación del servicio (tiempo y bytes aceptados), por eso siempre dice «aprox.».
 - El tablero no es un paro de emergencia y lo dice: la protección es la tapa y los controles de la fresadora.
 - Varios teléfonos pueden mandar comandos a la vez; `fresadora-control` aplica el primero y rechaza el resto.

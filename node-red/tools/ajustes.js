@@ -78,9 +78,13 @@ const bloque = `${INICIO}
     }
 
     // /dashboard y /fresadora/*: usuario y contraseña (HTTP Basic). Al entrar se
-    // entrega una cookie firmada que solo sirve para abrir el socket del tablero.
+    // entrega una cookie firmada (HttpOnly, SameSite=Strict) que vale como sesión
+    // para las demás peticiones y para abrir el socket del tablero.
     s.httpNodeAuth = function (req, res, next) {
         if (req.method === 'OPTIONS') { return next(); }
+        // con la cookie de sesión (solo se entrega tras entrar con contraseña) no hace
+        // falta repetir el reto 401 en cada ruta nueva ni enviar dos veces una subida
+        if (sesion(req.headers.cookie)) { return next(); }
         if (basica(req.headers.authorization)) {
             if (!sesion(req.headers.cookie)) {
                 const vence = Date.now() + DIAS * 86400000;

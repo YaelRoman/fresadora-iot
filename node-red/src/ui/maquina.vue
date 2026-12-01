@@ -70,7 +70,7 @@
                         <div class="fr-jog-z">
                             <button type="button" class="fr-tecla" :disabled="!!bloqueo" aria-label="Subir Z" @click="pedirJog('z', 1)"><v-icon icon="mdi-arrow-up-bold"></v-icon>Z+ sube</button>
                             <span class="fr-centro">Z</span>
-                            <button type="button" class="fr-tecla fr-baja" :disabled="!!bloqueo" aria-label="Bajar Z" @click="pedirJog('z', -1)"><v-icon icon="mdi-arrow-down-bold"></v-icon>Z− baja</button>
+                            <button type="button" class="fr-tecla fr-baja" :disabled="!!bloqueo" aria-label="Bajar Z, hacia el material" @click="pedirJog('z', -1)"><v-icon icon="mdi-arrow-down-bold"></v-icon>Z− baja<v-icon class="fr-ojo" icon="mdi-alert"></v-icon></button>
                         </div>
                     </div>
                     <p class="fr-ayuda" style="text-align: center">Cada movimiento pide confirmación antes de enviarse.</p>
@@ -127,10 +127,11 @@ export default {
             var mm = signo * this.paso;
             var i = { x: 0, y: 1, z: 2 }[eje];
             var EJE = eje.toUpperCase();
+            var baja = eje === 'z' && signo < 0;
             var hacia = {
                 x: ['hacia la izquierda', 'hacia la derecha'],
                 y: ['hacia el frente de la mesa', 'hacia el fondo de la mesa'],
-                z: ['hacia ABAJO, acercándose a la pieza', 'hacia arriba']
+                z: ['hacia ABAJO, acercándose al material', 'hacia arriba, alejándose del material']
             }[eje][signo > 0 ? 1 : 0];
             var distancia = String(this.paso) + ' mm';
             var lineas = ['La herramienta se moverá ' + distancia + ' ' + hacia + ' (' + EJE + (signo > 0 ? '+' : '−') + ').'];
@@ -147,13 +148,13 @@ export default {
                 }
             }
             this.confirmar({
-                titulo: '¿Mover ' + EJE + ' ' + (signo > 0 ? '+' : '−') + distancia + '?',
+                titulo: baja ? '¿BAJAR la herramienta ' + distancia + '? (Z−)' : '¿Mover ' + EJE + ' ' + (signo > 0 ? '+' : '−') + distancia + '?',
                 lineas: lineas,
-                alerta: eje === 'z' && signo < 0 ? 'Z baja: revisa que la herramienta no vaya a chocar con la pieza o la mesa.' : '',
+                alerta: baja ? 'La herramienta va hacia ABAJO, hacia el material. Revisa que no vaya a chocar con la pieza, las sujeciones o la mesa.' : '',
                 bloqueo: bloqueo,
-                boton: 'Sí, mover ' + EJE + ' ' + (signo > 0 ? '+' : '−') + distancia,
-                color: eje === 'z' && signo < 0 ? 'warning' : 'primary',
-                icono: 'mdi-axis-arrow',
+                boton: baja ? 'Sí, bajar Z ' + distancia : 'Sí, mover ' + EJE + ' ' + (signo > 0 ? '+' : '−') + distancia,
+                color: baja ? 'warning' : 'primary',
+                icono: baja ? 'mdi-arrow-down-bold-circle-outline' : 'mdi-axis-arrow',
                 accion: function () { app.cmd('maquina', 'jog', { eje: eje, mm: mm }); }
             });
         },
@@ -193,11 +194,11 @@ export default {
             } else {
                 var arriba = typeof w[2] === 'number' && w[2] > 0;
                 this.confirmar({
-                    titulo: '¿Ir al origen Z?',
+                    titulo: arriba ? '¿BAJAR al origen Z?' : '¿Ir al origen Z?',
                     lineas: [arriba
                         ? 'La herramienta BAJARÁ ' + app.num(w[2], 2) + ' mm hasta Z0, es decir, hasta tocar la superficie del material.'
                         : 'La herramienta se moverá en Z hasta Z0, la superficie del material.'],
-                    alerta: 'Z baja hasta la superficie. Si el origen Z no corresponde a este material o hay algo debajo de la herramienta, chocará.',
+                    alerta: 'La herramienta va hacia ABAJO, hasta la superficie del material. Si el origen Z no corresponde a este material o hay algo debajo, chocará.',
                     boton: 'Sí, bajar a origen Z', color: 'warning', icono: 'mdi-arrow-collapse-down',
                     accion: function () { app.cmd('maquina', 'ir_origen', { ejes: 'z' }); }
                 });
@@ -218,7 +219,7 @@ export default {
                 titulo: '¿Sondear Z0?',
                 lineas: ['La herramienta bajará poco a poco, con el husillo apagado, hasta hacer contacto eléctrico con la placa; ahí se fija Z0.',
                          'Antes de continuar: pinza en el cobre de la placa y clip en la herramienta, con la punta a unos 2 mm de la superficie.'],
-                alerta: 'Z baja. Sin las pinzas conectadas la sonda no detecta la placa (se detiene sola tras 3 mm).',
+                alerta: 'La herramienta va hacia ABAJO, hacia el material. Sin las pinzas conectadas la sonda no detecta la placa (se detiene sola tras 3 mm y regresa).',
                 boton: 'Sí, sondear Z0', color: 'warning', icono: 'mdi-arrow-down-thin-circle-outline',
                 accion: function () { app.cmd('maquina', 'sondear'); }
             });

@@ -50,7 +50,8 @@ if (!window.frApp) {
             usuario: 'desde el tablero',
             tapa: 'se abrió la tapa',
             panel: 'se perdió la conexión con el panel',
-            maquina: 'la fresadora no aceptó reanudar',
+            maquina: 'la fresadora se pausó sola (por ejemplo, la tapa se abrió un instante)',
+            armado_expirado: 'el armado ya había expirado',
             usb: 'se perdió la conexión USB con la fresadora',
             tiempo_agotado: 'nadie presionó el botón a tiempo',
             reinicio_del_servicio: 'el servicio de control se reinició'
@@ -83,10 +84,37 @@ if (!window.frApp) {
             desarmado: { texto: 'No inició', color: 'grey-darken-1' }
         };
 
-        app.motivo = function (codigo) {
-            if (codigo === null || codigo === undefined || codigo === '') { return ''; }
-            return app.MOTIVOS[codigo] || String(codigo);
+        // Los errores de la librería srm20 llegan en inglés: frase corta en español
+        // para los que se reconocen; el texto original queda como detalle técnico.
+        app.INGLES = [
+            [/([XYZ]) target (-?[\d.]+) mm is outside (-?[\d.]+)\.\.(-?[\d.]+) mm/, function (m) {
+                return 'el movimiento se sale del recorrido de la fresadora (' + m[1] + ' llegaría a ' + parseFloat(m[2]) + ' mm; el recorrido va de ' + parseFloat(m[3]) + ' a ' + parseFloat(m[4]) + ' mm)';
+            }],
+            [/machine refused command .*The cover is open/, function () { return 'la fresadora rechazó la orden porque la tapa está abierta'; }],
+            [/machine refused command/, function () { return 'la fresadora rechazó la orden'; }],
+            [/timed out waiting for/, function () { return 'la fresadora tardó demasiado en responder'; }],
+            [/still homing/, function () { return 'la fresadora todavía se está inicializando'; }],
+            [/machine is not idle/, function () { return 'la fresadora está ocupada'; }],
+            [/the cover is open/i, function () { return 'la tapa está abierta'; }],
+            [/does not match the status/, function () { return 'la posición que reporta la fresadora no es confiable; no se movió'; }],
+            [/lost the machine|no SRM-20 found/, function () { return 'no se encuentra la fresadora (¿apagada o desconectada?)'; }],
+            [/override must be|spindle speed must be/, function () { return 'el valor está fuera del rango que acepta la fresadora'; }],
+            [/origin read back|origin not changed/, function () { return 'la fresadora no guardó el origen'; }],
+            [/no job is running/, function () { return 'no hay un trabajo en la fresadora'; }],
+            [/status block was short|returned \d+ bytes|offered \d+ reply bytes/, function () { return 'la fresadora respondió de forma inesperada'; }]
+        ];
+        // { texto, original }: original solo cuando el mensaje venía en inglés
+        app.explicar = function (codigo) {
+            if (codigo === null || codigo === undefined || codigo === '') { return { texto: '', original: '' }; }
+            var crudo = String(codigo);
+            if (app.MOTIVOS[crudo]) { return { texto: app.MOTIVOS[crudo], original: '' }; }
+            for (var i = 0; i < app.INGLES.length; i++) {
+                var m = app.INGLES[i][0].exec(crudo);
+                if (m) { return { texto: app.INGLES[i][1](m), original: crudo }; }
+            }
+            return { texto: crudo, original: '' };
         };
+        app.motivo = function (codigo) { return app.explicar(codigo).texto; };
         app.mayuscula = function (texto) {
             texto = String(texto || '');
             return texto.charAt(0).toUpperCase() + texto.slice(1);
@@ -152,6 +180,9 @@ if (!window.frApp) {
             var t = e.tipo;
             var texto = t;
             var icono = 'mdi-information-outline';
+            var tecnico = '';
+            var ex;
+            var tono = '';
             switch (t) {
             case 'armado':
                 texto = 'Trabajo armado' + (d.archivo ? ' con ' + d.archivo : '') + '; espera el botón del panel';
@@ -178,6 +209,7 @@ if (!window.frApp) {
                 icono = 'mdi-play-circle-outline';
                 break;
             case 'terminado':
+                tono = 'ok';
                 texto = 'Trabajo terminado' + (typeof d.segundos_corte === 'number' ? ' (' + app.duracion(d.segundos_corte) + ' de corte)' : '');
                 icono = 'mdi-check-circle-outline';
                 break;
@@ -202,19 +234,30 @@ if (!window.frApp) {
                 icono = 'mdi-timer-off-outline';
                 break;
             case 'boton_ignorado':
-                texto = 'Se presionó el botón del panel sin un trabajo armado; no pasó nada';
+                texto = d.motivo === 'armado_expirado'
+                    ? 'Se presionó el botón del panel cuando el armado ya había expirado; no pasó nada'
+                    : 'Se presionó el botón del panel sin un trabajo armado; no pasó nada';
                 icono = 'mdi-gesture-tap';
                 break;
             case 'rechazado':
-                texto = 'No se pudo ' + (app.COMANDOS[d.comando] || d.comando || 'ejecutar el comando') + ': ' + app.motivo(d.motivo);
+                ex = app.explicar(d.motivo);
+                tecnico = ex.original;
+                texto = 'No se pudo ' + (app.COMANDOS[d.comando] || d.comando || 'ejecutar el comando') + ': ' + ex.texto;
                 if (d.explicacion) { texto += ' (' + d.explicacion + ')'; }
                 icono = 'mdi-hand-back-left-outline';
                 break;
             case 'error_maquina':
-                texto = 'La fresadora devolvió un error' + (d.mensaje ? ': ' + d.mensaje : '');
+                // la fresadora no confirmó una pausa / cancelación / reanudación
+                var ordenes = { pausa: 'la pausa', cancelar: 'la cancelación', liberar: 'la liberación', machine_pause: 'la pausa',
+                                machine_cancel: 'la cancelación', machine_resume: 'la reanudación', start_sending: 'el inicio del trabajo' };
+                ex = app.explicar(d.mensaje);
+                tecnico = ex.original || (ex.texto && !/Usa la tapa/.test(ex.texto) ? ex.texto : '');
+                texto = 'La fresadora no ha confirmado ' + (ordenes[d.accion] || 'la orden (' + (d.accion || '?') + ')')
+                      + '. El servicio sigue intentando; si la máquina no se detiene, usa la tapa o sus propios controles';
                 icono = 'mdi-alert-outline';
                 break;
             case 'origen_fijado':
+                tono = 'ok';
                 texto = 'Origen ' + String(d.ejes || '').toUpperCase() + ' fijado';
                 if (Array.isArray(d.origen_mm)) {
                     texto += ' en X ' + app.mm(d.origen_mm[0]) + ' · Y ' + app.mm(d.origen_mm[1]) + ' · Z ' + app.mm(d.origen_mm[2]) + ' mm (máquina)';
@@ -222,11 +265,15 @@ if (!window.frApp) {
                 icono = 'mdi-crosshairs-gps';
                 break;
             case 'z0_medido':
-                texto = 'Z0 medido con la sonda: ' + app.mm(d.z0_mm) + ' mm (contacto en ' + app.mm(d.contacto_mm) + ' mm)';
+                tono = 'ok';
+                texto = 'Z0 medido con la sonda: la superficie está en Z ' + app.num(d.contacto_mm, 2) + ' mm de máquina; origen Z fijado en ' + app.num(d.z0_mm, 2) + ' mm';
+                if (typeof d.offset_mm === 'number' && d.offset_mm !== 0) { texto += ' (compensación ' + (d.offset_mm > 0 ? '+' : '') + app.num(d.offset_mm, 2) + ' mm)'; }
                 icono = 'mdi-arrow-collapse-down';
                 break;
             case 'z0_fallido':
-                texto = 'No se pudo medir Z0' + (d.mensaje ? ': ' + d.mensaje : '');
+                ex = app.explicar(d.mensaje);
+                tecnico = ex.original;
+                texto = 'No se pudo medir Z0' + (ex.texto ? ': ' + ex.texto : '') + '. El origen Z no cambió';
                 icono = 'mdi-arrow-collapse-down';
                 break;
             case 'maquina_desconectada':
@@ -234,16 +281,21 @@ if (!window.frApp) {
                 icono = 'mdi-usb-port';
                 break;
             case 'maquina_reconectada':
-                texto = 'La fresadora volvió a conectarse';
+                tono = 'ok';
+                texto = 'La fresadora volvió a conectarse y está lista';
                 icono = 'mdi-usb-port';
                 break;
             case 'trabajo_huerfano':
-                texto = 'La fresadora tenía un trabajo sin supervisión; se pausó';
+                texto = 'La fresadora tenía un trabajo que nadie supervisaba; se pausó. Libérala en la página Trabajo';
                 icono = 'mdi-alert-outline';
                 break;
             case 'maquina_liberada':
                 texto = 'Se liberó la fresadora (se canceló el trabajo sin supervisión)';
                 icono = 'mdi-lock-open-variant-outline';
+                break;
+            case 'vibracion_alta':
+                texto = 'Vibración alta: pico de ' + app.num(d.pico_g, 2) + ' g (umbral ' + app.num(d.umbral_g, 2) + ' g). Es solo un aviso; el trabajo sigue';
+                icono = 'mdi-vibrate';
                 break;
             case 'override':
                 var partes = [];
@@ -254,18 +306,18 @@ if (!window.frApp) {
                 break;
             default:
                 texto = app.mayuscula(String(t).replace(/_/g, ' '));
-                if (d.motivo) { texto += ': ' + app.motivo(d.motivo); }
-                if (d.mensaje) { texto += ': ' + d.mensaje; }
+                if (d.motivo) { ex = app.explicar(d.motivo); texto += ': ' + ex.texto; tecnico = ex.original; }
+                if (d.mensaje) { ex = app.explicar(d.mensaje); texto += ': ' + ex.texto; tecnico = tecnico || ex.original; }
             }
-            var color = e.severidad === 'error' ? 'error' : (e.severidad === 'aviso' ? 'warning' : 'info');
-            return { texto: app.mayuscula(texto), icono: icono, color: color };
+            var color = e.severidad === 'error' ? 'error' : (e.severidad === 'aviso' ? 'warning' : (tono === 'ok' ? 'ok' : 'info'));
+            return { texto: app.mayuscula(texto), icono: icono, color: color, tecnico: tecnico, avisar: tono === 'ok' };
         };
 
         // ---------------------------------------------------------------- avisos
 
-        app.avisar = function (texto, color, icono, ms) {
+        app.avisar = function (texto, color, icono, ms, tecnico) {
             app.nAviso += 1;
-            var aviso = { n: app.nAviso, texto: texto, color: color || 'info', icono: icono || 'mdi-information-outline' };
+            var aviso = { n: app.nAviso, texto: texto, color: color || 'info', icono: icono || 'mdi-information-outline', tecnico: tecnico || '' };
             s.avisos.push(aviso);
             while (s.avisos.length > 3) { s.avisos.shift(); }
             setTimeout(function () { app.cerrarAviso(aviso.n); }, ms || (color === 'error' ? 12000 : 7000));
@@ -315,9 +367,11 @@ if (!window.frApp) {
                 s.eventos.push(p);
                 while (s.eventos.length > 40) { s.eventos.shift(); }
                 s.historialVersion += 1;
-                if (p.severidad === 'aviso' || p.severidad === 'error' || p.tipo === 'rechazado') {
-                    var e = app.evento(p);
-                    app.avisar(e.texto, e.color, e.icono);
+                // avisan: todo lo que es aviso o error, los rechazos y las buenas noticias
+                // que confirman una acción (origen fijado, Z0 medido, trabajo terminado...)
+                var e = app.evento(p);
+                if (p.severidad === 'aviso' || p.severidad === 'error' || p.tipo === 'rechazado' || e.avisar) {
+                    app.avisar(e.texto, e.color, e.icono, 0, e.tecnico);
                 }
                 break;
             }
@@ -400,11 +454,13 @@ if (!window.frApp) {
             var m = s.maquina;
             var t = s.trabajo || {};
             if (!m || !m.conectada) { return 'La fresadora no está conectada.'; }
+            if (t.cancelando) { return 'Se está cancelando un trabajo: espera a que la fresadora se detenga.'; }
             if (t.maquina_ocupada_sin_trabajo) { return 'La fresadora tiene un trabajo sin supervisión. Libérala en la página Trabajo.'; }
             if (t.estado && t.estado !== 'LISTO') { return 'Hay un trabajo en estado ' + t.estado + '. Los movimientos manuales se habilitan al terminar o cancelar.'; }
             if (m.inicializando) { return 'La fresadora se está inicializando (buscando su posición de inicio).'; }
             if (m.tapa === 'abierta') { return 'La tapa está abierta. Ciérrala para mover la fresadora.'; }
-            if (!m.lista) { return 'La fresadora está ocupada (' + (m.descripcion || 'en movimiento') + ').'; }
+            if (m.husillo) { return 'El husillo está girando. Espera a que se detenga.'; }
+            if (!m.lista) { return 'La fresadora está ocupada (en movimiento). Espera a que se detenga.'; }
             return '';
         };
         // Condiciones para armar, en el orden en que conviene revisarlas.
@@ -416,11 +472,11 @@ if (!window.frApp) {
             return [
                 { ok: vivo, texto: 'Servicio de control en línea', ayuda: 'Sin el servicio no se puede enviar nada a la fresadora.' },
                 { ok: vivo && !!c.maquina_lista, texto: 'Fresadora conectada y en reposo',
-                  ayuda: !m.conectada ? 'La fresadora no está conectada por USB.' : (m.inicializando ? 'Se está inicializando; espera unos segundos.' : 'Está ocupada: ' + (m.descripcion || '') + '.') },
+                  ayuda: !m.conectada ? 'La fresadora no está conectada por USB.' : (m.inicializando ? 'Se está inicializando; espera unos segundos.' : (m.husillo ? 'El husillo sigue girando; espera a que se detenga.' : 'Está ocupada; espera a que termine de moverse.')) },
                 { ok: vivo && !!c.tapa_cerrada, texto: 'Tapa cerrada', ayuda: 'Cierra la tapa de la fresadora.' },
                 { ok: vivo && !!c.panel_en_linea, texto: 'Panel de la máquina en línea', ayuda: 'El panel (ESP32) no manda latidos: revisa su alimentación y el Wi-Fi.' },
-                { ok: vivo && t.estado === 'LISTO' && !t.maquina_ocupada_sin_trabajo, texto: 'Sin otro trabajo en curso',
-                  ayuda: t.maquina_ocupada_sin_trabajo ? 'La fresadora tiene un trabajo sin supervisión: libérala primero.' : 'Estado actual: ' + (t.estado || 'desconocido') + '.' }
+                { ok: vivo && t.estado === 'LISTO' && !t.maquina_ocupada_sin_trabajo && !t.cancelando, texto: 'Sin otro trabajo en curso',
+                  ayuda: t.cancelando ? 'Se está cancelando el trabajo anterior; espera a que la fresadora se detenga.' : t.maquina_ocupada_sin_trabajo ? 'La fresadora tiene un trabajo sin supervisión: libérala primero.' : 'Estado actual: ' + (t.estado || 'desconocido') + '.' }
             ];
         };
         // Con un trabajo en la máquina: lo que, si falla, lo pone en pausa.

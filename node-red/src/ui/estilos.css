@@ -179,7 +179,9 @@
 .fr-jog button.fr-tecla:active { background: #e6effd; }
 .fr-jog button.fr-tecla:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
 .fr-jog .fr-centro { display: flex; align-items: center; justify-content: center; color: var(--fr-tinta2); font-size: 12.5px; font-weight: 650; text-align: center; }
-.fr-jog button.fr-baja { border-color: #f0d58a; background: #fffaf0; }
+.fr-jog button.fr-baja { position: relative; border: 2px solid #c77700; background: #fff1cc; color: #6b4000; box-shadow: 0 1px 0 #c77700; }
+.fr-jog button.fr-baja:active { background: #ffe19a; }
+.fr-jog button.fr-baja .fr-ojo { position: absolute; top: 3px; right: 3px; font-size: 15px; color: #c77700; }
 .fr-acciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fr-acciones .v-btn { height: 50px !important; font-size: 14.5px; font-weight: 600; padding: 0 8px; min-width: 0; }
 .fr-acciones .v-btn .v-btn__content { white-space: normal; line-height: 1.15; }
@@ -281,3 +283,37 @@
     .fr-pastilla { padding: 3px 8px; font-size: 11.5px; }
 }
 body.fr-activo #app-bar-actions { padding-right: 10px; }
+
+/* detalle técnico (mensaje original de la librería) bajo la frase en español */
+.fr-tecnico { display: block; font-size: 12px; opacity: .8; margin-top: 3px; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.fr-aviso-ok { background: #146c36; }
+.fr-sev-ok { color: #177a3d; }
+.fr-interruptor { display: flex; align-items: center; gap: 10px; padding: 6px 4px; font-size: 14px; cursor: pointer; min-height: 44px; }
+.fr-interruptor input { width: 20px; height: 20px; flex: none; accent-color: #1257c9; }
+.fr-banda > div, .fr-aviso > div { overflow-wrap: anywhere; }
+
+/* foco visible con teclado en los controles propios */
+.fr-tecla:focus-visible, .fr-nav button:focus-visible, .fr-trabajo-cab:focus-visible, .fr-mini:focus-visible,
+.fr-aviso button:focus-visible, .fr-interruptor input:focus-visible { outline: 3px solid #1257c9; outline-offset: 2px; }
+.fr-nav button:focus-visible { outline-offset: -3px; }
+
+/* teléfonos angostos (360 px): el pad XY y la columna Z caben en una fila */
+.fr-jog { flex-wrap: nowrap; }
+@media (max-width: 420px) {
+    .fr-jog { gap: 14px; }
+    .fr-jog-xy { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(3, 60px); }
+    .fr-jog-z { grid-template-columns: 64px; grid-template-rows: 60px 60px 60px; }
+    .fr-jog button.fr-tecla { font-size: 13px; }
+    .fr-botones { gap: 6px; }
+    .fr-botones .v-btn { font-size: 14px; }
+    .fr-botones .v-btn .v-btn__prepend { margin-inline: 0 4px; }
+    .fr-acciones .v-btn { font-size: 13.5px; }
+}
+/* teléfono acostado: poca altura, la barra de navegación más baja */
+@media (max-height: 480px) and (orientation: landscape) {
+    .fr-nav button { flex-direction: row; justify-content: center; gap: 8px; padding: 6px 2px; font-size: 13px; }
+    .fr-nav .fr-punto { left: calc(50% - 40px); top: 4px; }
+    .fr-root { padding-bottom: 64px; }
+    .fr-avisos { bottom: 56px; }
+    .fr-estado { min-height: 0; padding: 12px 16px; }
+}

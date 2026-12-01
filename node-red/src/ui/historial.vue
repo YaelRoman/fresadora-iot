@@ -5,16 +5,20 @@
         <div class="fr-cols">
             <div class="fr-col">
                 <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px">
-                    <div class="fr-h2" style="margin: 0">Últimos trabajos <span class="fr-tenue">({{ trabajos.length }})</span></div>
+                    <div class="fr-h2" style="margin: 0">Últimos trabajos <span class="fr-tenue">({{ visibles.length }})</span></div>
                     <v-btn variant="text" color="primary" prepend-icon="mdi-refresh" :loading="cargando" @click="cargar()">Actualizar</v-btn>
                 </div>
                 <div v-if="error" class="fr-banda fr-banda-error"><v-icon icon="mdi-database-alert-outline"></v-icon><div>No se pudo leer el historial ({{ error }}).</div></div>
-                <div v-if="listo && !trabajos.length" class="fr-tarjeta fr-vacio">
+                <label v-if="ocultos > 0 || intentos" class="fr-interruptor">
+                    <input v-model="intentos" type="checkbox">
+                    <span>Mostrar intentos sin iniciar<span class="fr-tenue"> ({{ ocultos }} armados que expiraron o se desarmaron)</span></span>
+                </label>
+                <div v-if="listo && !visibles.length" class="fr-tarjeta fr-vacio">
                     <v-icon icon="mdi-history"></v-icon>
-                    Todavía no hay trabajos registrados.
+                    {{ trabajos.length ? 'Ningún trabajo ha iniciado todavía.' : 'Todavía no hay trabajos registrados.' }}
                 </div>
                 <div class="fr-trabajos">
-                    <div v-for="j in trabajos" :key="j.id" class="fr-trabajo">
+                    <div v-for="j in visibles" :key="j.id" class="fr-trabajo">
                         <button type="button" class="fr-trabajo-cab" :aria-expanded="abierto === j.id" @click="abrir(j)">
                             <span class="fr-id fr-num">#{{ j.id }}</span>
                             <span class="fr-fila-texto">
@@ -30,7 +34,7 @@
                             <li v-for="e in (eventos[j.id] || [])" :key="e.id">
                                 <span class="fr-h fr-num">{{ app.hora(e.creado_ms) }}</span>
                                 <v-icon :icon="app.evento(e).icono" :class="'fr-sev-' + e.severidad"></v-icon>
-                                <span>{{ app.evento(e).texto }}</span>
+                                <span>{{ app.evento(e).texto }}<small v-if="app.evento(e).tecnico" class="fr-tecnico">Detalle técnico: {{ app.evento(e).tecnico }}</small></span>
                             </li>
                         </ul>
                     </div>
@@ -48,7 +52,7 @@
                         <li v-for="e in maquina" :key="e.id">
                             <span class="fr-h fr-num">{{ app.fecha(e.creado_ms).replace('hoy, ', '') }}</span>
                             <v-icon :icon="app.evento(e).icono" :class="'fr-sev-' + e.severidad"></v-icon>
-                            <span>{{ app.evento(e).texto }}</span>
+                            <span>{{ app.evento(e).texto }}<small v-if="app.evento(e).tecnico" class="fr-tecnico">Detalle técnico: {{ app.evento(e).tecnico }}</small></span>
                         </li>
                     </ul>
                 </div>
@@ -64,10 +68,18 @@
 <script>
 export default {
     data() {
-        return { s: null, app: null, trabajos: [], maquina: [], eventos: {}, abierto: null, cargando: false, listo: false, error: '', reloj: null };
+        return { s: null, app: null, intentos: false, trabajos: [], maquina: [], eventos: {}, abierto: null, cargando: false, listo: false, error: '', reloj: null };
     },
     computed: {
-        version() { return this.s ? this.s.historialVersion : 0; }
+        version() { return this.s ? this.s.historialVersion : 0; },
+        // un "intento sin iniciar" es un armado que expiró o se desarmó: la fresadora nunca se movió
+        ocultos() {
+            return this.trabajos.filter(function (j) { return !j.inicio_ms && (j.estado === 'expirado' || j.estado === 'desarmado'); }).length;
+        },
+        visibles() {
+            if (this.intentos) { return this.trabajos; }
+            return this.trabajos.filter(function (j) { return j.inicio_ms || (j.estado !== 'expirado' && j.estado !== 'desarmado'); });
+        }
     },
     watch: {
         // llegó un evento nuevo: se vuelve a leer la base un momento después

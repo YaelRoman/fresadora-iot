@@ -242,14 +242,16 @@ export default {
             var e = app.ESTADOS[t.estado];
             if (!this.s.cargado) { return { titulo: '…', icono: 'mdi-dots-horizontal', clase: 'fr-e-nada', explica: 'Cargando el estado del trabajo.' }; }
             if (!e) { return { titulo: 'SIN DATOS', icono: 'mdi-help-circle', clase: 'fr-e-nada', explica: 'El servicio de control todavía no ha publicado el estado del trabajo.' }; }
+            if (t.cancelando && this.vivo) {
+                return { titulo: 'CANCELANDO', icono: 'mdi-timer-sand', clase: 'fr-e-pausado',
+                         explica: 'Esperando a que la fresadora se detenga y suelte el trabajo. Si sigue moviéndose, abre la tapa o usa los controles de la máquina.' };
+            }
             var nombre = t.archivo && t.archivo.nombre ? t.archivo.nombre : 'el archivo';
             var explica = '';
             if (t.estado === 'LISTO') {
                 var falta = null;
                 this.condiciones.forEach(function (c) { if (!c.ok && !falta) { falta = c; } });
-                if (t.cancelando) {
-                    explica = 'Cancelando: la fresadora está deteniendo y soltando el trabajo anterior.';
-                } else if (t.maquina_ocupada_sin_trabajo) {
+                if (t.maquina_ocupada_sin_trabajo) {
                     explica = 'No hay trabajo nuestro en curso, pero la fresadora está ocupada. Libérala para continuar.';
                 } else if (falta) {
                     explica = 'Todavía no se puede armar un trabajo: ' + falta.ayuda;
@@ -263,7 +265,7 @@ export default {
             } else if (t.estado === 'PAUSADO') {
                 var porque = { usuario: 'En pausa: se pidió desde el tablero.', tapa: 'En pausa: se abrió la tapa.',
                                panel: 'En pausa: se perdió la conexión con el panel de la máquina.',
-                               maquina: 'En pausa: la fresadora no aceptó reanudar.' };
+                               maquina: 'En pausa: la fresadora se pausó sola (por ejemplo, la tapa se abrió un instante).' };
                 explica = porque[t.motivo] || 'El trabajo está en pausa.';
                 if (this.m.tapa === 'abierta') {
                     explica += ' Cierra la tapa para poder reanudar.';

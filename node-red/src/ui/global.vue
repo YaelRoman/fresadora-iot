@@ -15,7 +15,7 @@
         <div class="fr-avisos" aria-live="assertive">
             <div v-for="a in s.avisos" :key="a.n" class="fr-aviso" :class="'fr-aviso-' + a.color" role="alert">
                 <v-icon :icon="a.icono"></v-icon>
-                <div>{{ a.texto }}</div>
+                <div>{{ a.texto }}<small v-if="a.tecnico" class="fr-tecnico">Detalle técnico: {{ a.tecnico }}</small></div>
                 <button type="button" aria-label="Cerrar aviso" @click="cerrar(a.n)"><v-icon icon="mdi-close"></v-icon></button>
             </div>
         </div>
@@ -57,6 +57,7 @@ export default {
             var app = window.frApp;
             if (!this.s.cargado) { return { texto: '…', icono: 'mdi-dots-horizontal', clase: 'fr-e-nada' }; }
             if (!app.conectado()) { return { texto: 'SIN CONEXIÓN', icono: 'mdi-lan-disconnect', clase: 'fr-e-falla' }; }
+            if (this.s.trabajo && this.s.trabajo.cancelando) { return { texto: 'CANCELANDO', icono: 'mdi-timer-sand', clase: 'fr-e-pausado' }; }
             var e = app.ESTADOS[app.estado()];
             if (!e) { return { texto: 'SIN DATOS', icono: 'mdi-help', clase: 'fr-e-nada' }; }
             return { texto: e.titulo, icono: e.icono, clase: e.clase };

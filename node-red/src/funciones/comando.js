@@ -18,7 +18,7 @@ if (p.grupo === 'maquina') {
         campos = { ejes: p.ejes };
     } else if (p.accion === 'override') {
         campos = {};
-        if (p.avance !== undefined && entero(p.avance, 10, 200)) { campos.avance = p.avance; }
+        if (p.avance !== undefined && entero(p.avance, 10, 200) && p.avance % 10 === 0) { campos.avance = p.avance; }
         if (p.husillo !== undefined && entero(p.husillo, 16, 100)) { campos.husillo = p.husillo; }
         if (!Object.keys(campos).length) { campos = null; }
     }

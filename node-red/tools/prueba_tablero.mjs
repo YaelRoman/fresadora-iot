@@ -6,9 +6,11 @@
 //   PI=192.168.100.113 OUT=/tmp/capturas DASHBOARD_USER=... DASHBOARD_PASS=... \
 //   MQTT_CONTROL_PASS=... MQTT_PANEL_PASS=... node prueba_tablero.mjs
 //
-// Usa Google Chrome (CHROME=/ruta, por omisión /usr/bin/google-chrome).
+// Usa Google Chrome (CHROME=/ruta, por omisión /usr/bin/google-chrome) o, con
+// NAVEGADOR=firefox, el Firefox de Playwright. TEL=360x640 y PC=1280x720 cambian
+// los tamaños de las dos ventanas (por omisión 390x844 y 1366x800).
 // Deja capturas en $OUT y termina con código 0 si todo pasó.
-import { chromium } from 'playwright-core';
+import { chromium, firefox } from 'playwright-core';
 import mqtt from 'mqtt';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -39,11 +41,13 @@ const relojVib = setInterval(() => { if (!vibrar) return; seq++; const base = co
 control.on('message', (t, p) => { if (t.endsWith('trabajo/estado')) { try { cortando = JSON.parse(p.toString()).estado === 'CORTANDO'; } catch (e) {} } });
 
 // --- navegador
-const browser = await chromium.launch({ executablePath: env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const esFirefox = env.NAVEGADOR === 'firefox';
+const browser = esFirefox ? await firefox.launch() : await chromium.launch({ executablePath: env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const tam = (texto, w, h) => { const m = /^(\d+)x(\d+)$/.exec(texto || ''); return m ? { width: +m[1], height: +m[2] } : { width: w, height: h }; };
 const cred = { username: env.DASHBOARD_USER, password: env.DASHBOARD_PASS };
 const errores = [];
 async function cliente(nombre, viewport, movil) {
-    const ctx = await browser.newContext({ viewport, deviceScaleFactor: movil ? 2 : 1, isMobile: movil, hasTouch: movil, httpCredentials: cred, locale: 'es-MX', timezoneId: 'America/Mexico_City' });
+    const ctx = await browser.newContext({ viewport, deviceScaleFactor: movil ? 2 : 1, ...(esFirefox ? {} : { isMobile: movil }), hasTouch: movil, httpCredentials: cred, locale: 'es-MX', timezoneId: 'America/Mexico_City' });
     const page = await ctx.newPage();
     page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`${nombre} [${m.type()}] ${m.text().slice(0, 240)}`); });
     page.on('pageerror', (e) => errores.push(`${nombre} [pageerror] ${String(e).slice(0, 240)}`));
@@ -52,8 +56,8 @@ async function cliente(nombre, viewport, movil) {
     await page.waitForSelector('.fr-nav');
     return page;
 }
-const tel = await cliente('movil', { width: 390, height: 844 }, true);
-const pc = await cliente('escritorio', { width: 1366, height: 800 }, false);
+const tel = await cliente('movil', tam(env.TEL, 390, 844), true);
+const pc = await cliente('escritorio', tam(env.PC, 1366, 800), false);
 const ambos = [['movil', tel], ['escritorio', pc]];
 const foto = async (nombre, { completa = false, solo = null } = {}) => { for (const [n, p] of ambos) { if (solo && solo !== n) continue; await p.screenshot({ path: `${OUT}/${nombre}-${n}.png`, fullPage: completa }); } };
 const ir = async (pagina) => { for (const [, p] of ambos) { await p.locator('.fr-nav button', { hasText: pagina }).click(); } await dormir(700); };
