@@ -8,6 +8,7 @@ Commands:
   jog AXIS MM          Move one axis by MM millimetres (e.g. jog x 1, jog z -0.1).
   view                 VPanel's VIEW button (Z up, table forward).
   home xy|z            Move to the work (user) origin.
+  origin xy|z          Set the work origin to the current position.
   spindle on [RPM]|off Start or stop the spindle.
   spindle-override PCT Spindle speed override (VPanel's slider), 16..100 %. Stays set after a job.
   feed-override PCT    Feed (cutting speed) override, 10..200 % in VPanel. Stays set after a job.
@@ -68,6 +69,8 @@ CMD_FEED_OVERRIDE = 0x0258
 FEED_OVERRIDE_RANGE = (10, 200)     # VPanel slider: 10..200 % in steps of 10
 EXT_FEED_OVERRIDE = 0x26            # status block byte offsets
 EXT_SPINDLE_OVERRIDE = 0x28
+CMD_READ_ORIGIN = 0x3203           # G54 work origin, 6 x i32 (capture 03-set-origin-*)
+CMD_SET_ORIGIN = 0x3336
 CMD_VIEW = 0x3500
 CMD_MOVE_ORIGIN = 0x3501
 MOVE_ALL_AXES = 0xFFFF
@@ -296,6 +299,38 @@ class Machine:
     def move_to_origin(self, axes: int) -> None:
         self.command(CMD_SPINDLE_SPEED, struct.pack(self.order + "I", 0))
         self.command(CMD_MOVE_ORIGIN, struct.pack(self.order + "HHH", 3, axes, MOVE_ALL_AXES))
+
+    def work_origin(self) -> tuple[int, ...]:
+        """G54 work origin in machine units (reads zeros while the mill is homing)."""
+        return self._ints(CMD_READ_ORIGIN, 6)
+
+    def origin_here(self, axes: str) -> tuple[int, ...]:
+        """New origin = current position on `axes` ("xy" or "z"), old origin elsewhere."""
+        if axes not in ("xy", "z"):
+            raise ValueError("axes must be 'xy' or 'z'")
+        position = self.position()
+        origin = list(self.work_origin())
+        for index in ((0, 1) if axes == "xy" else (2,)):
+            origin[index] = position[index]
+        return tuple(origin)
+
+    def set_origin(self, origin: tuple[int, ...]) -> None:
+        """Write the G54 work origin and check it by reading it back."""
+        if len(origin) != 6:
+            raise ValueError("origin needs 6 values")
+        status = self.status()
+        if not status.idle:
+            raise SRM20Error(f"machine is not idle ({status.describe()}); origin not changed")
+        low, high = self.limits()
+        for index, axis in enumerate(AXES):
+            if not low[index] <= origin[index] <= high[index]:
+                raise SRM20Error(
+                    f"{axis.upper()} origin {origin[index] / UNITS_PER_MM:.3f} mm is outside "
+                    f"{low[index] / UNITS_PER_MM:.3f}..{high[index] / UNITS_PER_MM:.3f} mm")
+        self.command(CMD_SET_ORIGIN, struct.pack(self.order + "6i", *origin))
+        stored = self.work_origin()
+        if tuple(stored) != tuple(origin):
+            raise SRM20Error(f"origin read back as {mm(stored)}, expected {mm(origin)}")
 
     def spindle(self, rpm: int) -> None:
         if rpm:
@@ -634,6 +669,19 @@ def cmd_home(args) -> int:
     return 0
 
 
+def cmd_origin(args) -> int:
+    with open_machine() as (machine, status):
+        require_idle(status)
+        old = machine.work_origin()
+        new = machine.origin_here(args.axes)
+        if not confirm(args, f"Set the {args.axes.upper()} work origin here.\n"
+                             f"  old origin: {mm(old)} mm\n  new origin: {mm(new)} mm"):
+            return 1
+        machine.set_origin(new)
+        print(f"Work origin is now {mm(machine.work_origin())} mm")
+    return 0
+
+
 def cmd_spindle(args) -> int:
     rpm = 0 if args.state == "off" else args.rpm
     with open_machine() as (machine, status):
@@ -812,6 +860,8 @@ def main(argv: list[str] | None = None) -> int:
     motion("view", cmd_view, "VIEW position")
     home = motion("home", cmd_home, "move to the work origin")
     home.add_argument("axes", choices=["xy", "z"])
+    origin = motion("origin", cmd_origin, "set the work origin to the current position")
+    origin.add_argument("axes", choices=["xy", "z"])
     spindle = motion("spindle", cmd_spindle, "start or stop the spindle")
     spindle.add_argument("state", choices=["on", "off"])
     spindle.add_argument("rpm", type=int, nargs="?", default=7000)

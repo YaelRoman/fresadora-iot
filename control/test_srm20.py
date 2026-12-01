@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import srm20
+from sim import SimMachine, sim_machine
 
 
 class FakeTransport:
@@ -24,79 +25,6 @@ class FakeTransport:
             data = struct.pack(self.order + "II6iIH", 7, self.flags, 1, -2, 3, -4, 5, -6, 9, 8)
             return data.ljust(length, b"\0")
         raise AssertionError(value)
-
-
-class SimMachine:
-    """Replays replies like the real SRM-20 did in the VPanel captures."""
-
-    def __init__(self, position=(13500, 152400, 0, 0, 0, 0), stale=b"", state=0x82):
-        self.position = list(position)
-        self.state = state
-        self.reply = stale
-        self.sets = []
-        self.busy_polls = 0
-        self.refuse = False
-        self.override = 100
-        self.feed_override = 100
-        self.short_ext = 0
-        self.snapshot = None
-        self.ext_position = None  # override to simulate a mismatch
-
-    def vendor_get(self, value, length):
-        if value == srm20.VALUE_IDENTIFY:
-            return bytes.fromhex("01003412")
-        if value == srm20.VALUE_STATUS:
-            if self.busy_polls:
-                self.busy_polls -= 1
-                return struct.pack("<II", self.state, 0x44)
-            refused = 0x10 if self.refuse and self.sets else 0
-            return struct.pack("<II", self.state, (len(self.reply) << 24) | refused)
-        if value == srm20.VALUE_REPLY:
-            if length < 3:
-                raise OSError(87, "The parameter is incorrect")  # as on the real PC
-            return self.reply[:length]
-        if value == srm20.VALUE_EXTENDED_STATUS:
-            if self.short_ext:
-                self.short_ext -= 1
-                return struct.pack("<II", self.state, 4)
-            pos = self.ext_position or self.position
-            fresh = bytearray(struct.pack("<II6iIH", self.state, 0x30000000, *pos, 0, 0).ljust(56, b"\0"))
-            fresh[0x26:0x29] = bytes((self.feed_override, 100, self.override))
-            fresh = bytes(fresh)
-            previous, self.snapshot = self.snapshot, fresh  # lags one read, like the machine
-            return previous or fresh
-        raise AssertionError(hex(value))
-
-    def vendor_set(self, value, payload=b""):
-        self.sets.append((value, payload))
-        self.busy_polls = 2
-        replies = {
-            0x0251: struct.pack("<6i", *self.position),
-            0x025B: struct.pack("<12i", 0, 0, -60500, 0, 0, 0, 203200, 152400, 0, 0, 0, 0),
-            0x02C3: bytes(4),
-            0x3003: struct.pack("<II", 2000, 7000),
-            0x3005: bytes((self.override,)),
-        }
-        if value == 0x3006:
-            self.override = payload[0]
-        if value == 0x0258:
-            self.feed_override = payload[0]
-        if value in replies:
-            self.reply = replies[value]
-        if value == 0x0262:
-            self.position = list(struct.unpack("<I6i", payload)[1:])
-        if value == 0x0270:
-            self.state |= srm20.STATE_PAUSED
-        if value == 0x0272:
-            self.state |= srm20.STATE_CANCELLED
-
-
-def sim_machine(**kwargs):
-    sim = SimMachine(**kwargs)
-    machine = srm20.Machine(sim)
-    machine.poll_interval = 0
-    machine.identify()
-    return sim, machine
 
 
 class CommandTests(unittest.TestCase):
@@ -233,6 +161,123 @@ class CommandTests(unittest.TestCase):
             opened.return_value.__enter__.return_value = (machine, machine.status())
             self.assertEqual(srm20.main(["jog", "x", "1", "--yes"]), 2)
         self.assertEqual(sim.sets, [])
+
+
+class OriginTests(unittest.TestCase):
+    def test_set_origin_matches_capture(self):
+        sim, machine = sim_machine(position=(21340, 26130, -49820, 0, 0, 0),
+                                   origin=(97090, 31130, -49820, 0, 0, 0))
+        machine.set_origin(machine.origin_here("xy"))
+        self.assertIn((0x3336, bytes.fromhex("5c53000012660000643dffff" + "00" * 12)), sim.sets)
+        self.assertEqual(machine.work_origin(), (21340, 26130, -49820, 0, 0, 0))
+
+    def test_origin_here_z_keeps_xy(self):
+        sim, machine = sim_machine(position=(5000, 6000, -40000, 0, 0, 0),
+                                   origin=(1000, 2000, -100, 0, 0, 0))
+        self.assertEqual(machine.origin_here("z"), (1000, 2000, -40000, 0, 0, 0))
+
+    def test_set_origin_readback_mismatch_raises(self):
+        sim, machine = sim_machine()
+        sim.ignore_origin_write = True
+        with self.assertRaises(srm20.SRM20Error):
+            machine.set_origin((1000, 1000, -1000, 0, 0, 0))
+
+    def test_set_origin_refused_when_not_idle(self):
+        sim, machine = sim_machine(state=0x983)
+        with self.assertRaises(srm20.SRM20Error):
+            machine.set_origin((1000, 1000, -1000, 0, 0, 0))
+        self.assertNotIn(0x3336, [c for c, _ in sim.sets])
+
+    def test_set_origin_outside_limits_refused(self):
+        sim, machine = sim_machine()
+        with self.assertRaises(srm20.SRM20Error):
+            machine.set_origin((0, 0, 500, 0, 0, 0))
+        self.assertNotIn(0x3336, [c for c, _ in sim.sets])
+
+
+AIR_TEST = (Path(__file__).resolve().parent.parent / "jobs" / "air-test.nc").read_bytes()
+
+
+class SimTests(unittest.TestCase):
+    def run_until_idle(self, sim, limit=500):
+        seen = []
+        for _ in range(limit):
+            sim.tick()
+            seen.append(sim.state)
+            if sim.state == 0x82:
+                return seen
+        self.fail(f"sim never went idle; last state 0x{sim.state:x}")
+
+    def test_job_runs_to_idle(self):
+        sim, _ = sim_machine()
+        self.assertEqual(sim.write_job(AIR_TEST), len(AIR_TEST))
+        self.assertEqual(sim.state, 0x983)
+        seen = self.run_until_idle(sim)
+        self.assertIn(0x983, seen)
+        self.assertIn(0x83, seen)
+        self.assertEqual(sim.position[:3], [0, 0, 10000])  # origin 0 + last move
+
+    def test_spindle_job_shows_spindle_bits(self):
+        sim, _ = sim_machine()
+        sim.write_job(AIR_TEST.replace(b"G0 X0 Y0", b"M03\r\nG0 X0 Y0").replace(b"M30", b"M05\r\nM30"))
+        seen = self.run_until_idle(sim)
+        self.assertIn(0x10903, seen)
+
+    def test_full_buffer_returns_zero(self):
+        sim, _ = sim_machine()
+        big = b"G1 X1 F300\r\n" * 2000
+        accepted = sim.write_job(big)
+        self.assertEqual(accepted, sim.buffer_limit)
+        self.assertEqual(sim.write_job(big[accepted:]), 0)
+        sim.tick()
+        self.assertGreater(sim.write_job(big[accepted:]), 0)
+
+    def test_cover_pauses_and_refuses_resume(self):
+        sim, machine = sim_machine()
+        sim.write_job(AIR_TEST)
+        sim.tick()
+        sim.open_cover()
+        self.assertEqual(sim.state, 0x200a3)
+        left = len(sim.buffer)
+        sim.tick()
+        self.assertEqual(len(sim.buffer), left)       # nothing is cut while paused
+        with self.assertRaisesRegex(srm20.SRM20Error, "cover is open"):
+            machine.resume()
+        sim.close_cover()
+        self.assertTrue(sim.state & srm20.STATE_PAUSED)  # stays paused until resumed
+        machine.resume()
+        self.run_until_idle(sim)
+
+    def test_cancel_empties_the_job(self):
+        sim, machine = sim_machine()
+        sim.write_job(AIR_TEST)
+        sim.tick()
+        machine.cancel()
+        self.assertEqual(sim.state, 0x82)
+        self.assertEqual(len(sim.buffer), 0)
+
+    def test_unplug_raises_oserror(self):
+        sim, machine = sim_machine()
+        sim.unplug()
+        with self.assertRaises(OSError):
+            machine.status()
+        with self.assertRaises(OSError):
+            sim.write_job(b"G21\r\n")
+        sim.replug()
+        self.assertEqual(machine.status().word0, 0x980)
+        self.assertEqual(machine.work_origin(), (0, 0, 0, 0, 0, 0))  # zeros while homing
+        for _ in range(sim.homing_ticks):
+            sim.tick()
+        self.assertEqual(machine.status().word0, 0x82)
+
+    def test_realtime_job_takes_about_the_estimate(self):
+        sim, _ = sim_machine(realtime=True)
+        sim.write_job(AIR_TEST)
+        seconds = 0.0
+        while sim.state != 0x82 and seconds < 120:
+            sim.tick(0.2)
+            seconds += 0.2
+        self.assertTrue(28 <= seconds <= 45, seconds)
 
 
 class ProtocolTests(unittest.TestCase):

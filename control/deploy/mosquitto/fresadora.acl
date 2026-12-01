@@ -1,0 +1,21 @@
+# Fresadora IoT ACL. Install as /etc/mosquitto/fresadora.acl (owner mosquitto, mode 0640).
+# Once an acl_file is set, users without an entry can do nothing, so the
+# existing course user keeps full access explicitly.
+user Ordenmoria
+topic readwrite #
+
+user control
+topic readwrite ibero/iot/alumno08/fresadora/#
+
+user nodered
+topic read ibero/iot/alumno08/fresadora/#
+topic write ibero/iot/alumno08/fresadora/maquina/cmd
+topic write ibero/iot/alumno08/fresadora/trabajo/cmd
+topic write ibero/iot/alumno08/fresadora/biblioteca/cmd
+
+user panel
+topic write ibero/iot/alumno08/fresadora/panel/estado
+topic write ibero/iot/alumno08/fresadora/panel/latido
+topic write ibero/iot/alumno08/fresadora/panel/boton
+topic write ibero/iot/alumno08/fresadora/panel/vibracion
+topic read ibero/iot/alumno08/fresadora/panel/cmd

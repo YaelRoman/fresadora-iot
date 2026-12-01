@@ -1,0 +1,3 @@
+# Roland SRM-20: let the `fresadora` group open the mill without root.
+# Install: sudo cp 99-srm20.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="0b75", ATTR{idProduct}=="039f", MODE="0660", GROUP="fresadora"
