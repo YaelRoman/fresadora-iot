@@ -166,6 +166,21 @@ Questions the output answers (write the numbers here):
 - Spindle reading with `M03` and no VPanel: _pending_
 - Pause / resume / cancel latency: _pending_
 
+Extra observations asked for by the code review (5 minutes, during `air`):
+
+- **Cover hold:** open and close the cover during the air test and send nothing. The state must
+  stay paused (`0xa3`) until a resume. If the mill continues by itself, tell Claude: the service
+  then has to send `0x0270` on every cover pause. _pending_
+- **Job bit delay:** in the `air` output, how long after the first `write_job accepted …` line does
+  the state change from `0x82` to `0x983`? (The service waits up to 5 s for it before it believes
+  a cancel is complete.) _pending_
+- **Read-after-command timing:** in `origin`, the "origin before" value must be the work origin,
+  not the current position. If they are equal when they should not be, the busy flag is slower
+  than the first status poll and `Machine.read` needs a settle delay. _pending_
+- **Fallback without the Pi:** the same code runs from WSL on the laptop with the mill attached
+  through `usbipd attach --wsl` (it is plain `pyusb`); useful to tell a Pi problem from a protocol
+  problem before falling back to the Windows bridge.
+
 **Gate:** if `id` or `air` cannot pass, stop: the fallback is the Windows bridge (spec §4, approach B).
 
 ### Verified without the mill (simulator, on the Pi)
