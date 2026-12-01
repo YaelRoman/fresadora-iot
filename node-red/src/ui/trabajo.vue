@@ -248,8 +248,8 @@ export default {
             }
             var nombre = t.archivo && t.archivo.nombre ? t.archivo.nombre : 'el archivo';
             var explica = '';
+            var falta = null;
             if (t.estado === 'LISTO') {
-                var falta = null;
                 this.condiciones.forEach(function (c) { if (!c.ok && !falta) { falta = c; } });
                 if (t.maquina_ocupada_sin_trabajo) {
                     explica = 'No hay trabajo nuestro en curso, pero la fresadora está ocupada. Libérala para continuar.';
@@ -278,6 +278,10 @@ export default {
                 explica = app.mayuscula(app.motivo(t.motivo) || 'hubo una falla') + '. Un trabajo interrumpido no se reanuda; cuando la fresadora vuelva, el estado regresa a LISTO.';
             }
             if (!this.vivo) { explica = 'Último estado conocido (sin conexión con el servicio de control).'; }
+            if (this.vivo && t.estado === 'LISTO' && (falta || t.maquina_ocupada_sin_trabajo)) {
+                // sin trabajo, pero todavía no se puede armar: no lo pintes de verde
+                return { titulo: 'SIN TRABAJO', icono: 'mdi-alert-circle-outline', clase: 'fr-e-nada', explica: explica };
+            }
             return { titulo: e.titulo, icono: e.icono, clase: e.clase, explica: explica };
         },
         serie() {
