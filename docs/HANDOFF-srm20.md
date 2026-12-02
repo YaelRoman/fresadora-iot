@@ -125,8 +125,9 @@ cover checks) that a new interface should keep.
 
 ## Linux / Pi results
 
-Status 2026-12-01: **not yet run on the real mill.** Everything below the line "Verified
-without the mill" was checked against the simulator only. The hardware steps are Task 3 of
+Status 2026-12-01 (evening): **spike run on the real mill from the Pi; `id`, `jog`, `origin` and both
+air tests passed** (results in the table). The cover-hold observation is still pending. Everything below
+the line "Verified without the mill" was checked against the simulator only. The hardware steps are Task 3 of
 `docs/superpowers/plans/2026-12-01-fresadora-iot-demo.md` and take about 20 minutes.
 
 ### How to run the spike (user, at the mill)
@@ -150,21 +151,21 @@ Then switch the service to the real mill: in `/etc/fresadora/control.env` set
 
 | Step | Expected | Result |
 |---|---|---|
-| `id` | `MFG:Roland;CMD:RML-1;MDL:SRM-20;…`, state `0x82`, position and origin printed | _pending_ |
-| `id` fails with `Resource busy` | `usblp` holds the device: `echo 'blacklist usblp' \| sudo tee /etc/modprobe.d/no-usblp.conf`, replug | _pending_ |
-| `jog` | X moves +1 mm and back | _pending_ |
-| `origin` | read-back equals the write (first time `0x3336` is sent by our code) | _pending_ |
-| `air air-test.nc` | `0x983` → `0x83` → `0x82`, about 35 s | _pending_ |
-| `air air-test-spindle.nc` | `0x10103` / `0x10903`, spindle reading ≈ 8400 | _pending_ |
-| `pause-test` | pause, resume and cancel take effect; note the delays printed | _pending_ |
+| `id` | `MFG:Roland;CMD:RML-1;MDL:SRM-20;…`, state `0x82`, position and origin printed | **OK**: `MFG:Roland;CMD:RML-1;MDL:SRM-20;DES:Roland SRM-20;`, `0x82`, little endian, home X 0 Y 152.4 Z 0, origin X 21.34 Y 26.13 Z −44.82 |
+| `id` fails with `Resource busy` | `usblp` holds the device: `echo 'blacklist usblp' \| sudo tee /etc/modprobe.d/no-usblp.conf`, replug | not needed: no `Resource busy` |
+| `jog` | X moves +1 mm and back | **OK**, 0.15 s each way |
+| `origin` | read-back equals the write (first time `0x3336` is sent by our code) | **OK**, read-back equal |
+| `air air-test.nc` | `0x983` → `0x83` → `0x82`, about 35 s | **OK**, 40.9 s including the travel from home |
+| `air air-test-spindle.nc` | `0x10103` / `0x10903`, spindle reading ≈ 8400 | **OK**: `0x10103` then `0x10903`, spindle 8014, 44.3 s |
+| `pause-test` | pause, resume and cancel take effect; note the delays printed | pause and resume **OK**; `Machine.cancel()` raised `machine refused command 0x0271` (state `0x40a3`), yet the mill was idle (`0x82`) a few seconds later with Z left at −26.36 |
 
 Questions the output answers (write the numbers here):
 
-- Bulk OUT packet size reported by `id`: _pending_ (64 expected; `write_job` sends one packet at a time).
-- Does `write_job` block until the mill consumes data, or return at once? Time per 4096-byte chunk: _pending_
-- With a long file, how many bytes does the mill take before writes start timing out (its buffer)? _pending_
-- Spindle reading with `M03` and no VPanel: _pending_
-- Pause / resume / cancel latency: _pending_
+- Bulk OUT packet size reported by `id`: **64**.
+- Does `write_job` block until the mill consumes data, or return at once? It returns at once while the mill has room (270 bytes in 114 ms) and times out with 0 bytes (about 200 ms per try) while the mill is not taking data.
+- With a long file, how many bytes does the mill take before writes start timing out (its buffer)? Not measured with a long file. With `M03` the mill took 256 bytes, then nothing for 8.5 s while the spindle spun up, then the rest.
+- Spindle reading with `M03` and no VPanel: 3763 at start, 8014 at speed.
+- Pause / resume / cancel latency: both commands acknowledged in 5 ms; state `0xa3` (paused) 1.4 s after the pause, **with Z raised to 0**; after resume the mill lowers Z again before continuing (still descending 5 s later). Cancel: see the table.
 
 Extra observations asked for by the code review (5 minutes, during `air`):
 
@@ -173,10 +174,10 @@ Extra observations asked for by the code review (5 minutes, during `air`):
   then has to send `0x0270` on every cover pause. _pending_
 - **Job bit delay:** in the `air` output, how long after the first `write_job accepted …` line does
   the state change from `0x82` to `0x983`? (The service waits up to 5 s for it before it believes
-  a cancel is complete.) _pending_
+  a cancel is complete.) Under one poll: `0x983` was already there on the first status read.
 - **Read-after-command timing:** in `origin`, the "origin before" value must be the work origin,
   not the current position. If they are equal when they should not be, the busy flag is slower
-  than the first status poll and `Machine.read` needs a settle delay. _pending_
+  than the first status poll and `Machine.read` needs a settle delay. OK: origin read differs from the position, as it should.
 - **Fallback without the Pi:** the same code runs from WSL on the laptop with the mill attached
   through `usbipd attach --wsl` (it is plain `pyusb`); useful to tell a Pi problem from a protocol
   problem before falling back to the Windows bridge.

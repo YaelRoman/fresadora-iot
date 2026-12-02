@@ -202,6 +202,27 @@ class CuttingTests(unittest.TestCase):
         job.resume_refused("tapa")
         self.assertEqual((job.state, job.reason), (PAUSADO, "tapa"))
 
+    def test_mill_returning_after_resume_is_not_a_machine_pause(self):
+        # Real SRM-20, 2026-12-01: after 0x0271 the mill keeps the paused bit for many
+        # seconds while it lowers Z and spins up (0xda3, 0x10d23): it is resuming, not paused.
+        job = cutting_job()
+        job.pause()
+        job.resume(cond(1.0), 1.0)
+        job.button(job.armado_id, "b-2", 2.0)
+        for now, word in ((3.0, 0xa3), (5.0, 0xda3), (9.0, 0x10d23), (14.0, 0x10da3)):
+            self.assertEqual(job.tick(cond(now), word, False, now), [], hex(word))
+            self.assertEqual(job.state, CORTANDO)
+        self.assertEqual(job.tick(cond(20.0), RUNNING, False, 20.0), [])
+
+    def test_mill_still_paused_and_not_moving_after_resume_is_a_machine_pause(self):
+        job = cutting_job()
+        job.pause()
+        job.resume(cond(1.0), 1.0)
+        job.button(job.armado_id, "b-2", 2.0)
+        job.tick(cond(3.0), 0xa3, False, 3.0)
+        job.tick(cond(5.0), 0xa3, False, 5.0)
+        self.assertEqual((job.state, job.reason), (PAUSADO, "maquina"))
+
     def test_job_ends_after_bytes_and_idle(self):
         job = cutting_job()
         self.assertEqual(job.tick(cond(1.0), RUNNING, False, 1.0), [])

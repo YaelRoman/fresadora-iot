@@ -25,6 +25,7 @@ STATE_READY = 0x02
 STATE_PAUSED = 0x20
 STATE_IDLE = 0x80
 STATE_MOVING = 0x800
+STATE_TRAVEL = 0x400            # set with STATE_MOVING while the head travels (pause lift, resume return)
 
 LIGHTS = {LISTO: "verde", ARMADO: "ambar", CORTANDO: "rojo", PAUSADO: "ambar",
           FALLA: "rojo_parpadeo"}
@@ -220,7 +221,12 @@ class Job:
             if not cond.panel_online(now):
                 return self._pause("panel")
             settled = self._resumed_at is None or now - self._resumed_at >= RESUME_SETTLE_S
-            if machine_state & STATE_PAUSED and machine_state & STATE_JOB and settled:
+            # After a resume the real mill keeps the paused bit while it lowers Z again and
+            # spins up (seen: 0xda3, more than 5 s). Paused *and moving* is "returning to the
+            # cut", not a pause.
+            returning = machine_state & (STATE_MOVING | STATE_TRAVEL)
+            if (machine_state & STATE_PAUSED and machine_state & STATE_JOB and settled
+                    and not returning):
                 # e.g. the cover was opened and closed between two polls: the mill
                 # stays paused, and resuming takes the button like any other pause
                 return self._pause("maquina")
