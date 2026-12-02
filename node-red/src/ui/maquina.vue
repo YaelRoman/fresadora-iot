@@ -11,7 +11,7 @@
                         <span class="fr-chip" :class="m.conectada ? 'fr-chip-ok' : 'fr-chip-mal'">
                             <v-icon :icon="m.conectada ? 'mdi-usb' : 'mdi-power-plug-off-outline'"></v-icon>{{ m.conectada ? 'Conectada' : 'Desconectada' }}
                         </span>
-                        <span v-if="m.conectada" class="fr-chip" :class="m.lista ? 'fr-chip-ok' : 'fr-chip-aviso'">
+                        <span v-if="m.conectada" class="fr-chip" style="min-width: 8.6em" :class="m.lista ? 'fr-chip-ok' : 'fr-chip-aviso'">
                             <v-icon :icon="m.lista ? 'mdi-check-circle-outline' : 'mdi-timer-sand'"></v-icon>{{ m.lista ? 'Lista' : (m.inicializando ? 'Inicializando' : 'Ocupada') }}
                         </span>
                         <span v-if="m.conectada" class="fr-chip" :class="m.tapa === 'cerrada' ? 'fr-chip-ok' : 'fr-chip-mal'">
@@ -19,7 +19,7 @@
                         </span>
                         <span v-if="m.husillo" class="fr-chip fr-chip-aviso"><v-icon icon="mdi-fan"></v-icon>Husillo girando</span>
                     </div>
-                    <p v-if="m.conectada && !m.lista && m.descripcion" class="fr-ayuda">Estado que reporta la fresadora: {{ m.descripcion }}.</p>
+                    <p v-if="m.conectada && !m.lista && m.descripcion && (!momentaneo || tarde)" class="fr-ayuda">Estado que reporta la fresadora: {{ m.descripcion }}.</p>
                     <p v-if="m.simulador" class="fr-ayuda">El servicio de control está usando el simulador: ninguna fresadora real se mueve.</p>
 
                     <h2 style="margin-top: 18px">Posición de trabajo <span class="fr-tenue" style="text-transform: none; letter-spacing: 0; font-weight: 500">(mm desde el origen)</span></h2>
@@ -40,7 +40,7 @@
             </div>
 
             <div class="fr-col">
-                <div v-if="bloqueo" class="fr-banda fr-banda-aviso">
+                <div v-if="bloqueo && (!momentaneo || tarde)" class="fr-banda fr-banda-aviso">
                     <v-icon icon="mdi-lock-outline"></v-icon>
                     <div><b>Controles deshabilitados.</b> {{ bloqueo }}</div>
                 </div>
@@ -48,11 +48,12 @@
                 <div class="fr-tarjeta">
                     <h2>Mover a mano</h2>
                     <div class="fr-pasos">
-                        <span>Paso</span>
+                        <span>Paso (mm)</span>
                         <v-btn-toggle v-model="paso" mandatory divided variant="outlined" color="primary">
-                            <v-btn :value="0.1">0.1 mm</v-btn>
-                            <v-btn :value="1">1 mm</v-btn>
-                            <v-btn :value="10">10 mm</v-btn>
+                            <v-btn :value="0.01">0.01</v-btn>
+                            <v-btn :value="0.1">0.1</v-btn>
+                            <v-btn :value="1">1</v-btn>
+                            <v-btn :value="10">10</v-btn>
                         </v-btn-toggle>
                     </div>
                     <div class="fr-jog">
@@ -73,7 +74,7 @@
                             <button type="button" class="fr-tecla fr-baja" :disabled="!!bloqueo" aria-label="Bajar Z, hacia el material" @click="pedirJog('z', -1)"><v-icon icon="mdi-arrow-down-bold"></v-icon>Z− baja<v-icon class="fr-ojo" icon="mdi-alert"></v-icon></button>
                         </div>
                     </div>
-                    <p class="fr-ayuda" style="text-align: center">Cada movimiento pide confirmación antes de enviarse.</p>
+                    <p class="fr-ayuda" style="text-align: center">Cada toque mueve la fresadora un paso, sin pedir confirmación. Cuidado con Z−.</p>
                 </div>
 
                 <div class="fr-tarjeta">
@@ -104,6 +105,7 @@ export default {
             s: null,
             app: null,
             paso: 1,
+            tarde: false,
             ejes: ['X', 'Y', 'Z'],
             dlg: { abierto: false, titulo: '', lineas: [], alerta: '', bloqueo: '', boton: '', color: '', icono: '', cancelar: '', accion: null }
         };
@@ -112,6 +114,9 @@ export default {
         m() { return this.s.maquina || {}; },
         vivo() { return this.app.conectado(); },
         bloqueo() { return this.app.bloqueoMaquina(); },
+        // "ocupada (en movimiento)" dura lo que un jog: los controles se deshabilitan igual,
+        // pero la banda sólo aparece si el movimiento se alarga.
+        momentaneo() { return String(this.bloqueo).indexOf('La fresadora está ocupada') === 0; },
         trabajo() { return this.m.posicion_trabajo_mm || []; },
         maquina() { return this.m.posicion_mm || []; },
         origenTexto() {
@@ -119,6 +124,14 @@ export default {
             var app = this.app;
             if (!o) { return '—'; }
             return 'X ' + app.num(o[0], 2) + ' · Y ' + app.num(o[1], 2) + ' · Z ' + app.num(o[2], 2) + ' mm (máquina)';
+        }
+    },
+    watch: {
+        bloqueo(v) {
+            var yo = this;
+            clearTimeout(this._tTarde);
+            this.tarde = false;
+            if (v && this.momentaneo) { this._tTarde = setTimeout(function () { yo.tarde = true; }, 3000); }
         }
     },
     methods: {
@@ -146,6 +159,11 @@ export default {
                 if (limites && (destino < limites[0][i] - 0.0005 || destino > limites[1][i] + 0.0005)) {
                     bloqueo = 'Ese movimiento se sale del recorrido de la fresadora (' + EJE + ' de máquina entre ' + app.num(limites[0][i], 1) + ' y ' + app.num(limites[1][i], 1) + ' mm; ahora está en ' + app.num(actual, 2) + ').';
                 }
+            }
+            if (!bloqueo) {
+                // jog manual: se envía al tocar, sin diálogo. El servicio vuelve a revisar límites y estado.
+                app.cmd('maquina', 'jog', { eje: eje, mm: mm });
+                return;
             }
             this.confirmar({
                 titulo: baja ? '¿BAJAR la herramienta ' + distancia + '? (Z−)' : '¿Mover ' + EJE + ' ' + (signo > 0 ? '+' : '−') + distancia + '?',
